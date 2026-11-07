@@ -1,0 +1,4 @@
+/target
+/docs/img/*.psd
+*.pdb
+superzip.ini

@@ -1,0 +1,118 @@
+[package]
+name = "superzip"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.82"
+description = "SuperZip — a fast all-in-one archive manager"
+license = "MIT"
+authors = ["SuperZip contributors"]
+
+[[bin]]
+name = "superzip"
+path = "src/bin/superzip-gui.rs"
+
+[[bin]]
+name = "sz"
+path = "src/bin/superzip-cli.rs"
+
+[[bin]]
+name = "superzip-sfx"
+path = "src/bin/superzip-sfx.rs"
+
+[lib]
+name = "superzip"
+path = "src/lib.rs"
+
+[dependencies]
+# ---- UI ----
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.33"
+rfd = "0.17"
+
+# ---- core ----
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+thiserror = "2"
+walkdir = "2"
+rayon = "1"
+crossbeam-channel = "0.5"
+
+# ---- archive formats ----
+zip = { version = "=9.4.1", default-features = false, features = [
+    "deflate",
+    "deflate64",
+    "bzip2",
+    "zstd",
+    "lzma",
+    "aes-crypto",
+    "time",
+] }
+sevenz-rust2 = { version = "0.25", default-features = false, features = [
+    "compress",
+    "aes256",
+    "bzip2",
+    "zstd",
+    "lz4",
+    "ppmd",
+    "deflate",
+    "nt-time",
+] }
+tar = "0.4"
+flate2 = { version = "1", features = ["rust_backend"] }
+bzip2 = "0.6"
+xz2 = "0.1"
+zstd = "0.14"
+delharc = "0.8"
+cab = "0.6"
+rar = "0.4"
+unrar = "0.5"
+filetime = "0.2"
+
+# ---- text encoding (legacy zip code pages) ----
+encoding_rs = "0.8"
+chardetng = "1"
+
+# ---- passwords / crypto ----
+argon2 = "0.5"
+aes-gcm = "0.10"
+rand = "0.8"
+zeroize = "1"
+
+# ---- images ----
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "bmp",
+    "webp",
+    "tiff",
+    "ico",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Antimalware",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Globalization",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

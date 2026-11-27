@@ -50,42 +50,49 @@ pub fn system_prefers_light() -> bool {
     }
 }
 
-/// Paint the native title bar to match the app theme.
-pub fn apply_title_bar(dark: bool, caption: Option<(u8, u8, u8)>) {
+/// Title-bar colours: dark mode flag, caption background, caption text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TitleBar {
+    pub dark: bool,
+    pub caption: (u8, u8, u8),
+    pub text: (u8, u8, u8),
+}
+
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static LAST_TITLE_BAR: std::sync::Mutex<Option<TitleBar>> = std::sync::Mutex::new(None);
+
+/// Remember the app window (from eframe), so the title bar can be styled
+/// without searching for it.
+pub fn set_main_window(hwnd: isize) {
+    MAIN_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The colours most recently requested for the title bar (tests use this;
+/// the DWM itself can't be inspected headlessly).
+pub fn last_title_bar() -> Option<TitleBar> {
+    *LAST_TITLE_BAR.lock().unwrap()
+}
+
+/// Paint the native title bar to match the app theme: dark-mode frame,
+/// caption colour and caption text colour (Windows 11; Windows 10 honours
+/// the dark-mode flag only).
+pub fn apply_title_bar(bar: TitleBar) {
+    *LAST_TITLE_BAR.lock().unwrap() = Some(bar);
     #[cfg(windows)]
     {
         let Some(hwnd) = find_main_window() else { return };
         use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (19 on older builds)
-        let flag: i32 = if dark { 1 } else { 0 };
-        for attr in [20u32, 19u32] {
-            unsafe {
-                DwmSetWindowAttribute(
-                    hwnd,
-                    attr,
-                    &flag as *const i32 as *const core::ffi::c_void,
-                    std::mem::size_of::<i32>() as u32,
-                );
-            }
+        let set = |attr: u32, value: u32| unsafe {
+            DwmSetWindowAttribute(hwnd, attr, &value as *const u32 as *const core::ffi::c_void, 4);
+        };
+        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (19 on builds before 20H1).
+        for attr in [20u32, 19] {
+            set(attr, bar.dark as u32);
         }
-        if let Some((r, g, b)) = caption {
-            // COLORREF is 0x00BBGGRR
-            let color: u32 = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
-            for attr in [35u32, 34u32] {
-                unsafe {
-                    DwmSetWindowAttribute(
-                        hwnd,
-                        attr,
-                        &color as *const u32 as *const core::ffi::c_void,
-                        std::mem::size_of::<u32>() as u32,
-                    );
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (dark, caption);
+        // COLORREF is 0x00BBGGRR. 35 = DWMWA_CAPTION_COLOR, 36 = DWMWA_TEXT_COLOR.
+        let rgb = |(r, g, b): (u8, u8, u8)| (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+        set(35, rgb(bar.caption));
+        set(36, rgb(bar.text));
     }
 }
 
@@ -98,6 +105,10 @@ pub fn main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
 #[cfg(windows)]
 fn find_main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    let known = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if known != 0 {
+        return Some(known as HWND);
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
     };

@@ -473,7 +473,7 @@ fn view_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
                 c1 |= super::check(ui, &mut s.show_preview, "Preview pane").changed();
             },
             |ui| {
-                c2 |= super::check(ui, &mut s.show_comment, "Archive comment").changed();
+                c2 |= super::check(ui, &mut s.show_comment_pane, "Archive comment").changed();
                 c2 |= super::check(ui, &mut s.show_status_bar, "Status bar").changed();
             },
         );

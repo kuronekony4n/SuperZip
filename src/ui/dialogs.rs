@@ -1073,21 +1073,16 @@ impl App {
         let (closed, _) = super::dialog(ctx, "about", "About", &p, 500.0, |ui| {
             // Identity
             ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(60.0), egui::Sense::hover());
-                let r = egui::CornerRadius::same(16);
-                ui.painter().rect_filled(rect, r, p.accent);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y)),
-                    egui::CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 },
-                    egui::Color32::from_white_alpha(18),
-                );
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "SZ",
-                    egui::FontId::proportional(23.0),
-                    p.accent_text,
-                );
+                let tex = ui.ctx().data_mut(|d| {
+                    d.get_temp::<egui::TextureHandle>(egui::Id::new("about_icon"))
+                });
+                let tex = tex.unwrap_or_else(|| {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([128, 128], &crate::theme::render_icon(128));
+                    let t = ui.ctx().load_texture("about-icon", img, egui::TextureOptions::LINEAR);
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("about_icon"), t.clone()));
+                    t
+                });
+                ui.add(egui::Image::new((tex.id(), Vec2::splat(64.0))));
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.add_space(6.0);
@@ -1165,6 +1160,48 @@ impl App {
         }
         if closed || !keep {
             self.dialogs.about = false;
+        }
+    }
+}
+
+impl App {
+    /// Help › Keyboard Shortcuts: built from `crate::shortcuts`, the same
+    /// table the key handling uses.
+    pub fn ui_shortcuts_dialog(&mut self, ctx: &egui::Context) {
+        if !self.dialogs.shortcuts {
+            return;
+        }
+        let p = self.palette.clone();
+        let mut keep = true;
+        let (closed, _) = super::dialog(ctx, "shortcuts", "Keyboard Shortcuts", &p, 560.0, |ui| {
+            let row = |ui: &mut egui::Ui, keys: &str, what: &str| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    ui.label(RichText::new(what).size(12.5).color(p.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        super::chip(ui, &p, keys);
+                    });
+                });
+            };
+            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                super::section_label(ui, &p, "Anywhere");
+                for s in crate::shortcuts::GLOBAL {
+                    row(ui, s.keys, s.what);
+                }
+                ui.add_space(8.0);
+                super::section_label(ui, &p, "File list");
+                for (keys, what) in crate::shortcuts::LIST {
+                    row(ui, keys, what);
+                }
+            });
+            super::dialog_footer(ui, &p, |ui| {
+                if primary_action(ui, &p, "Close") {
+                    keep = false;
+                }
+            });
+        });
+        if closed || !keep {
+            self.dialogs.shortcuts = false;
         }
     }
 }

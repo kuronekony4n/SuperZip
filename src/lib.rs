@@ -7,11 +7,15 @@
 pub mod amsi;
 pub mod app;
 pub mod audio;
+pub mod cli_actions;
 pub mod dragout;
 pub mod engine;
 pub mod error;
 pub mod format;
 pub mod i18n;
+pub mod icon_art;
+#[cfg(windows)]
+pub mod installer;
 pub mod jobs;
 pub mod model;
 pub mod passman;
@@ -19,6 +23,7 @@ pub mod platform;
 pub mod preview;
 pub mod settings;
 pub mod shellicon;
+pub mod shortcuts;
 pub mod theme;
 pub mod ui;
 

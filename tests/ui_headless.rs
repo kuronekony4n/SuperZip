@@ -194,6 +194,11 @@ fn file_list_views_zoom_menus_and_marquee() {
     assert!(h.state().selection.is_empty(), "click on empty space should clear the selection");
 
     column_dividers(&mut h);
+    menus_hug_content(&mut h);
+    shortcuts_in_app(&mut h);
+    comment_pane(&mut h, &dir);
+    drop(h);
+    context_menu_extract(&dir);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -269,4 +274,178 @@ fn column_dividers(h: &mut Harness<'static, App>) {
     let (_, fitted) = header_columns(h);
     let o = fitted.iter().find(|c| c.0 == "Original").unwrap();
     assert!(o.2 > 52.0 && o.2 < 200.0, "auto-fit width looks wrong: {}", o.2);
+}
+
+/// Menus and submenus size to their widest row instead of growing to the
+/// popup's maximum width.
+fn menus_hug_content(h: &mut Harness<'static, App>) {
+    steps(h, 60);
+    h.get_by_label("Options").click();
+    steps(h, 4);
+    let settings_row = h.get_by_label("Settings…").rect();
+    let longest = h.get_by_label("Check malware before extraction (AMSI)").rect();
+    assert!(
+        (settings_row.width() - longest.width()).abs() < 1.0,
+        "rows in one menu share a width ({} vs {})",
+        settings_row.width(),
+        longest.width()
+    );
+    assert!(settings_row.width() < 420.0, "Options menu is too wide: {}", settings_row.width());
+
+    // Hover the Accent Colour submenu and measure it.
+    h.get_by_label("Accent Colour").hover();
+    steps(h, 6);
+    let blue = h.get_by_label("Blue").rect();
+    assert!(blue.width() < 240.0, "Accent submenu is too wide: {}", blue.width());
+    // Width must be stable across frames (no growth feedback).
+    steps(h, 20);
+    let blue2 = h.get_by_label("Blue").rect();
+    assert!((blue2.width() - blue.width()).abs() < 0.5, "submenu width drifted: {} -> {}", blue.width(), blue2.width());
+    h.event(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    steps(h, 3);
+}
+
+/// The archive comment shows at the bottom of the navigation pane and can
+/// be hidden from View › Archive Comment.
+fn comment_pane(h: &mut Harness<'static, App>, dir: &Path) {
+    let path = dir.join("commented.zip");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    z.start_file("a.txt", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(b"a").unwrap();
+    z.set_comment("Dataset notes: kangmuu style, 50 images").unwrap();
+    z.finish().unwrap();
+    open(h, path);
+    steps(h, 6);
+    assert!(h.query_by_label("COMMENT").is_some(), "comment header missing");
+    assert!(
+        h.query_by_label_contains("Dataset notes: kangmuu style").is_some(),
+        "comment text missing from the navigation pane"
+    );
+    h.state_mut().settings.show_comment_pane = false;
+    steps(h, 6);
+    assert!(h.query_by_label("COMMENT").is_none(), "comment pane should hide");
+    h.state_mut().settings.show_comment_pane = true;
+}
+
+/// `superzip.exe --extract-to-folder <archive>` (Explorer context menu)
+/// opens the archive, extracts it into "<name>\" and marks itself done.
+fn context_menu_extract(dir: &Path) {
+    let src = dir.join("ctx-src");
+    std::fs::create_dir_all(&src).unwrap();
+    let zip = src.join("photos.zip");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+    for n in ["a.txt", "sub/b.txt"] {
+        z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"hello").unwrap();
+    }
+    z.finish().unwrap();
+    superzip::cli_actions::set_args(vec!["--extract-to-folder".into(), zip.to_string_lossy().into_owned()]);
+    let mut h = harness(dir, r#"{"show_start_screen":false,"motion":"Off","open_folder_after_extract":false}"#);
+    let out = src.join("photos");
+    for _ in 0..600 {
+        h.step();
+        if out.join("sub").join("b.txt").exists() && h.state().job.is_none() && h.state().cli_action.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
+    assert_eq!(std::fs::read_to_string(out.join("sub").join("b.txt")).unwrap(), "hello");
+    assert!(h.state().cli_action.is_none(), "action should have run");
+}
+
+const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+fn key(h: &mut Harness<'static, App>, key: egui::Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        h.event(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+        h.step();
+    }
+    steps(h, 2);
+}
+
+fn toast_texts(h: &Harness<'static, App>) -> String {
+    h.state().toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" | ")
+}
+
+/// Every shortcut that doesn't open a native Windows dialog or start a
+/// process (those are covered by the mapping test in src/shortcuts.rs).
+fn shortcuts_in_app(h: &mut Harness<'static, App>) {
+    use egui::Key;
+    steps(h, 30);
+    let none = Modifiers::NONE;
+
+    key(h, Key::F1, none);
+    assert!(h.state().dialogs.about, "F1 opens About");
+    // Shortcuts are ignored while a dialog is open.
+    key(h, Key::F5, none);
+    assert!(!h.state().dialogs.settings, "F5 must not fire over a dialog");
+    key(h, Key::Escape, none);
+    assert!(!h.state().dialogs.about, "Esc closes the dialog");
+
+    key(h, Key::F5, none);
+    assert!(h.state().dialogs.settings, "F5 opens Settings");
+    key(h, Key::Escape, none);
+    assert!(!h.state().dialogs.settings);
+
+    let tree = h.state().settings.show_tree;
+    key(h, Key::F7, none);
+    assert_eq!(h.state().settings.show_tree, !tree, "F7 toggles the navigation pane");
+    key(h, Key::F7, none);
+    assert_eq!(h.state().settings.show_tree, tree);
+
+    key(h, Key::F, CTRL);
+    assert!(h.state().dialogs.find, "Ctrl+F opens Find");
+    key(h, Key::Escape, none);
+    assert!(!h.state().dialogs.find);
+
+    key(h, Key::E, CTRL);
+    assert!(h.state().dialogs.extract.is_some(), "Ctrl+E opens Extract");
+    key(h, Key::Escape, none);
+    assert!(h.state().dialogs.extract.is_none());
+
+    h.state_mut().selection = ["readme.txt".to_string()].into_iter().collect();
+    steps(h, 2);
+    key(h, Key::F2, none);
+    assert!(h.state().dialogs.rename.is_some(), "F2 renames the selected file");
+    key(h, Key::Escape, none);
+    assert!(h.state().dialogs.rename.is_none());
+
+    key(h, Key::Delete, none);
+    assert!(h.state().confirm.is_some(), "Del asks before deleting");
+    h.state_mut().confirm = None;
+    steps(h, 2);
+
+    h.state_mut().toasts.clear();
+    key(h, Key::T, CTRL);
+    for _ in 0..300 {
+        h.step();
+        if h.state().job.is_none() && !h.state().toasts.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(toast_texts(h).contains("No errors found"), "Ctrl+T tests the archive: {}", toast_texts(h));
+
+    h.state_mut().toasts.clear();
+    key(h, Key::I, CTRL);
+    let t = toast_texts(h);
+    assert!(
+        ["No malware detected", "Malware detected", "unavailable", "scan failed"].iter().any(|v| t.contains(v)),
+        "Ctrl+I runs the antimalware scan: {t}"
+    );
+
+    key(h, Key::R, CTRL);
+    assert!(h.state().has_archive(), "Ctrl+R refreshes and keeps the archive open");
+
+    // Typing in the search box: shortcuts stay out of the way.
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    steps(h, 2);
+    key(h, Key::F5, none);
+    assert!(!h.state().dialogs.settings, "F5 must not fire while typing");
+    key(h, Key::Escape, none); // leaves the text box
+    steps(h, 2);
+
+    key(h, Key::F6, none);
+    assert!(!h.state().has_archive(), "F6 goes back to the start screen");
 }

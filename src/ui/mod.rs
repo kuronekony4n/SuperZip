@@ -495,7 +495,7 @@ pub fn menu_icon_for(label: &str) -> Option<icons::Icon> {
         Gear
     } else if pick(&["exit", "quit"]) {
         Exit
-    } else if pick(&["close"]) {
+    } else if pick(&["close archive", "close window", "close tab"]) {
         Close
     } else if pick(&["about"]) {
         Info
@@ -529,8 +529,12 @@ pub fn menu_icon_for(label: &str) -> Option<icons::Icon> {
         Palette
     } else if pick(&["language"]) {
         Globe
-    } else if pick(&["scan", "virus"]) {
+    } else if pick(&["scan", "virus", "check malware", "antimalware"]) {
         Shield
+    } else if pick(&["export", "import"]) {
+        Save
+    } else if pick(&["code page", "encoding"]) {
+        Globe
     } else if pick(&["recent", "history", "clear history"]) {
         History
     } else if pick(&["view", "preview", "play"]) {
@@ -553,6 +557,38 @@ pub fn menu_row(
     mark: MenuMark,
     enabled: bool,
 ) -> Response {
+    menu_row_impl(ui, icon, label, mark, enabled, false)
+}
+
+/// Narrowest a menu gets, and where its width comes from: every row reports
+/// what it needs, and all rows draw at the widest need seen last frame. The
+/// popup therefore hugs its content instead of growing to its max width.
+const MENU_MIN_WIDTH: f32 = 160.0;
+
+fn menu_width(ui: &Ui, needed: f32) -> f32 {
+    let id = ui.id().with("menu_width");
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx().data_mut(|d| {
+        // (frame, widest this frame, widest last frame)
+        let e = d.get_temp_mut_or_insert_with(id, || (frame, 0.0f32, 0.0f32));
+        if e.0 != frame {
+            e.2 = e.1;
+            e.1 = 0.0;
+            e.0 = frame;
+        }
+        e.1 = e.1.max(needed);
+        needed.max(e.2).max(MENU_MIN_WIDTH)
+    })
+}
+
+fn menu_row_impl(
+    ui: &mut Ui,
+    icon: Option<icons::Icon>,
+    label: &str,
+    mark: MenuMark,
+    enabled: bool,
+    submenu: bool,
+) -> Response {
     let (text, shortcut) = match label.split_once('\t') {
         Some((t, s)) => (t, s),
         None => (label, ""),
@@ -566,8 +602,9 @@ pub fn menu_row(
     let font = FontId::proportional(13.0);
     let label_w = text_width(ui, text, 13.0);
     let short_w = if shortcut.is_empty() { 0.0 } else { text_width(ui, shortcut, 12.0) + 28.0 };
-    let needed = 56.0 + label_w + short_w + 14.0;
-    let width = ui.available_width().max(needed).max(200.0);
+    let arrow_w = if submenu { 22.0 } else { 0.0 };
+    let needed = 56.0 + label_w + short_w + arrow_w + 14.0;
+    let width = menu_width(ui, needed);
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), sense);
     let hovered = enabled && resp.hovered();
@@ -620,9 +657,19 @@ pub fn menu_row(
         );
     }
     ui.painter().text(Pos2::new(rect.min.x + 56.0, rect.center().y), Align2::LEFT_CENTER, text, font, fg);
+    if submenu {
+        icons::paint(
+            ui,
+            Rect::from_center_size(Pos2::new(rect.max.x - 14.0 + anim::slide(1.5) * t, rect.center().y), Vec2::splat(10.0)),
+            icons::Icon::ChevronRight,
+            anim::with_alpha(muted, alpha),
+            Color32::TRANSPARENT,
+            1.3,
+        );
+    }
     if !shortcut.is_empty() {
         ui.painter().text(
-            Pos2::new(rect.max.x - 10.0, rect.center().y),
+            Pos2::new(rect.max.x - 10.0 - arrow_w, rect.center().y),
             Align2::RIGHT_CENTER,
             shortcut,
             FontId::proportional(12.0),
@@ -666,13 +713,20 @@ pub fn mi_radio(ui: &mut Ui, selected: bool, label: impl AsRef<str>) -> Response
 /// Thin divider between menu groups.
 pub fn menu_sep(ui: &mut Ui) {
     let col = ui.visuals().widgets.noninteractive.bg_stroke.color;
-    let w = ui.available_width();
+    let w = menu_width(ui, 0.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 9.0), egui::Sense::hover());
     ui.painter().rect_filled(
         Rect::from_center_size(rect.center(), Vec2::new(rect.width() - 12.0, 1.0)),
         0,
         col,
     );
+}
+
+/// Submenu entry styled like the other rows (icon, label, chevron). The
+/// content closure should start with [`menu_enter`].
+pub fn submenu<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let resp = menu_row_impl(ui, None, label, MenuMark::None, true, true);
+    egui::containers::menu::SubMenu::new().show(ui, &resp, add).map(|r| r.inner)
 }
 
 /// Fade a freshly opened popup/menu in and settle it a few pixels into

@@ -2,3 +2,4 @@
 /docs/img/*.psd
 *.pdb
 superzip.ini
+/dist

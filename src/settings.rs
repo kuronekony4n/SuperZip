@@ -337,7 +337,11 @@ pub struct Settings {
     pub show_preview: bool,
     pub double_click: DoubleClick,
     pub show_thumbnails: bool,
+    /// Old bottom-of-list comment strip (off by default); no longer shown,
+    /// kept so older settings files still parse.
     pub show_comment: bool,
+    /// Archive comment section at the bottom of the navigation pane.
+    pub show_comment_pane: bool,
     pub show_folder_size: bool,
     pub show_start_screen: bool,
     pub auto_expand_tree: bool,
@@ -415,6 +419,7 @@ impl Default for Settings {
             double_click: DoubleClick::Preview,
             show_thumbnails: true,
             show_comment: false,
+            show_comment_pane: true,
             show_folder_size: true,
             show_start_screen: true,
             auto_expand_tree: true,

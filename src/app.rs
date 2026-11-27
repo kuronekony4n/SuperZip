@@ -181,6 +181,7 @@ pub struct Dialogs {
     pub passman: Option<PassmanDlg>,
     pub settings: bool,
     pub about: bool,
+    pub shortcuts: bool,
     pub comment: bool,
     pub find: bool,
 }
@@ -288,6 +289,12 @@ pub struct App {
     /// Geometry of the file list as laid out last frame (hit-testing for
     /// zoom anchoring and marquee selection).
     pub list_layout: ListLayout,
+    /// Action from the command line, run once the archive is open.
+    pub cli_action: Option<crate::cli_actions::CliAction>,
+    /// Close the window when the current job succeeds (quick extract).
+    pub exit_after_job: bool,
+    /// Title bar styled for the real window (done on the first frame).
+    pub title_bar_ready: bool,
     /// Row kept under the pointer while a Ctrl+wheel zoom animates:
     /// (row index, pointer y relative to the list's top edge).
     pub zoom_anchor: Option<(usize, f32)>,
@@ -485,7 +492,7 @@ impl App {
         crate::ui::anim::set_motion(settings.motion);
         let palette = theme::palette(dark, settings.accent);
         theme::apply(&cc.egui_ctx, &settings, dark);
-        crate::platform::apply_title_bar(dark, Some(palette.surface_rgb()));
+        crate::platform::apply_title_bar(palette.title_bar(dark));
         let mut app = Self {
             sort: settings.sort_spec(),
             codepage: settings.default_codepage.clone(),
@@ -528,6 +535,9 @@ impl App {
             scroll_to_key: None,
             list_viewport: (0.0, 0.0, 10, 1),
             list_layout: ListLayout::default(),
+            cli_action: None,
+            exit_after_job: false,
+            title_bar_ready: false,
             zoom_anchor: None,
             history_back: Vec::new(),
             history_forward: Vec::new(),
@@ -547,27 +557,42 @@ impl App {
         };
         // Command line: open the first path argument (tolerate quotes added by
         // shells and drag & drop).
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let args: Vec<String> = crate::cli_actions::args();
         if std::env::var("SUPERZIP_DEBUG_ARGS").is_ok() {
             let _ = std::fs::write(
                 std::env::temp_dir().join("superzip-args.txt"),
                 format!("{args:?}"),
             );
         }
-        for a in &args {
-            let cleaned = a.trim_matches('"').trim_matches('\'');
-            if cleaned.is_empty() || cleaned.starts_with('-') || cleaned.starts_with('/') {
-                continue;
+        let action = args.first().and_then(|a| crate::cli_actions::CliAction::from_flag(a));
+        if args.first().map(String::as_str) == Some("--add") {
+            // Explorer context menu: "Add to archive" with every selected item.
+            let paths: Vec<PathBuf> = args[1..]
+                .iter()
+                .map(|a| PathBuf::from(a.trim_matches('"')))
+                .filter(|p| p.exists())
+                .collect();
+            if !paths.is_empty() {
+                app.open_create_dialog(paths);
             }
-            let p = PathBuf::from(cleaned);
-            if p.is_dir() {
-                // Dropping a folder means "compress this".
-                app.open_create_dialog(vec![p]);
-                break;
-            }
-            if p.exists() {
-                app.open_archive_now(p);
-                break;
+        } else {
+            for a in &args {
+                let cleaned = a.trim_matches('"').trim_matches('\'');
+                if cleaned.is_empty() || cleaned.starts_with('-') || cleaned.starts_with('/') {
+                    continue;
+                }
+                let p = PathBuf::from(cleaned);
+                if p.is_dir() {
+                    // Dropping a folder means "compress this".
+                    app.open_create_dialog(vec![p]);
+                    break;
+                }
+                if p.exists() {
+                    app.open_archive_now(p);
+                    // Extract / test actions run once the archive is open.
+                    app.cli_action = action;
+                    break;
+                }
             }
         }
         // Development helper: open a dialog immediately (used for screenshots).
@@ -598,6 +623,27 @@ impl App {
         self.job.is_some()
     }
 
+    /// Start the command-line action once the archive is open and nothing
+    /// (password prompt, another job) is in the way.
+    fn run_cli_action(&mut self) {
+        use crate::cli_actions::CliAction;
+        let Some(act) = self.cli_action else { return };
+        if self.pending_open.is_some() || self.job.is_some() || self.dialogs.open_count() > 0 {
+            return;
+        }
+        self.cli_action = None;
+        if !self.has_archive() {
+            return; // opening failed or the password prompt was cancelled
+        }
+        self.exit_after_job = act.exits_when_done();
+        match act {
+            CliAction::ExtractHere => self.extract_here(true),
+            CliAction::ExtractToFolder => self.extract_to_subfolder(),
+            CliAction::ExtractDialog => self.open_extract_dialog(false),
+            CliAction::Test => self.test_archive(),
+        }
+    }
+
     fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(progress) = self.job.clone() else {
             return;
@@ -618,6 +664,19 @@ impl App {
         }
         self.job = None;
         self.job_kind = JobKind::None;
+        // Quick extract from the context menu: done means close, unless
+        // something needs the user's attention.
+        if std::mem::take(&mut self.exit_after_job) {
+            if let Some(Ok(stats)) = &outcome {
+                if kind == JobKind::Extract && stats.warnings.is_empty() {
+                    if let Some(dir) = self.open_after.take() {
+                        let _ = open_in_explorer(&dir);
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    return;
+                }
+            }
+        }
         match outcome {
             Some(Ok(stats)) => {
                 let msg = match kind {
@@ -1185,12 +1244,20 @@ impl App {
     }
 
     pub fn open_archive_dialog(&mut self) {
+        self.open_archive_dialog_in(None);
+    }
+
+    /// Open-archive picker starting in `dir` (or the last folder used).
+    pub fn open_archive_dialog_in(&mut self, dir: Option<PathBuf>) {
         let mut dlg = rfd::FileDialog::new().set_title("Open Archive");
+        // Default filter shows every supported archive at once.
+        let all: Vec<&str> = crate::format::KNOWN_EXTENSIONS.iter().map(|(e, _)| *e).collect();
+        dlg = dlg.add_filter("All archives", &all);
         for (ext, desc) in crate::format::KNOWN_EXTENSIONS {
             dlg = dlg.add_filter(*desc, &[*ext]);
         }
         dlg = dlg.add_filter("All files", &["*"]);
-        if let Some(dir) = self.last_dir() {
+        if let Some(dir) = dir.or_else(|| self.last_dir()) {
             dlg = dlg.set_directory(dir);
         }
         if let Some(p) = dlg.pick_file() {
@@ -1814,7 +1881,7 @@ impl App {
         }
         self.palette_target = target;
         theme::apply_palette(ctx, &self.settings, &self.palette);
-        crate::platform::apply_title_bar(self.dark, Some(self.palette.surface_rgb()));
+        crate::platform::apply_title_bar(self.palette.title_bar(self.dark));
         self.compute_rows();
         self.maybe_save();
     }
@@ -2109,63 +2176,45 @@ impl App {
 // ---------------------------------------------------------------------------
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The window doesn't exist yet when App::new runs, so style the
+        // title bar on the first frame, using eframe's own window handle.
+        if !self.title_bar_ready {
+            self.title_bar_ready = true;
+            #[cfg(windows)]
+            {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                if let Ok(h) = frame.window_handle() {
+                    if let RawWindowHandle::Win32(w) = h.as_raw() {
+                        crate::platform::set_main_window(w.hwnd.get());
+                    }
+                }
+            }
+            crate::platform::apply_title_bar(self.palette.title_bar(self.dark));
+        }
+        let _ = frame;
         self.poll_job(ctx);
         self.poll_open(ctx);
+        self.run_cli_action();
         self.shell_icons.poll(ctx);
         self.step_theme_transition(ctx);
 
         // ---- global keyboard ----
-        let want_keys = !ctx.wants_keyboard_input();
-        let mut action: Option<u8> = None;
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::Escape) && self.settings.exit_with_esc && !want_keys && self.lightbox.is_none() {
-                action = Some(1);
-            }
-            let ctrl = i.modifiers.ctrl;
-            let shift = i.modifiers.shift;
-            if want_keys {
-                return;
-            }
-            if ctrl && i.key_pressed(egui::Key::O) {
-                action = Some(2);
-            }
-            if ctrl && i.key_pressed(egui::Key::N) {
-                action = Some(3);
-            }
-            if ctrl && i.key_pressed(egui::Key::E) {
-                action = Some(4);
-            }
-            if ctrl && i.key_pressed(egui::Key::T) && !shift {
-                action = Some(5);
-            }
-            if i.key_pressed(egui::Key::F4) {
-                action = Some(6);
-            }
-            if i.key_pressed(egui::Key::F5) {
-                action = Some(7);
-            }
-            if i.key_pressed(egui::Key::F2) {
-                action = Some(8);
-            }
-            if i.key_pressed(egui::Key::Delete) && !ctrl {
-                action = Some(9);
-            }
-            if i.key_pressed(egui::Key::Insert) && !ctrl {
-                action = Some(10);
-            }
-            if ctrl && i.key_pressed(egui::Key::F) {
-                action = Some(11);
-            }
-
-            if i.key_pressed(egui::Key::F1) {
-                action = Some(13);
-            }
-            if i.key_pressed(egui::Key::F7) {
-                action = Some(14);
-            }
-
-        });
+        // Shortcuts never fire while typing, or while a dialog, confirmation,
+        // the image viewer or a menu has the keyboard (they handle Esc etc.).
+        let typing = ctx.wants_keyboard_input();
+        let modal = self.dialogs.open_count() > 0
+            || self.confirm.is_some()
+            || self.lightbox.is_some()
+            || egui::Popup::is_any_open(ctx);
+        let mut command = None;
+        let mut quit = false;
+        if !typing && !modal {
+            ctx.input_mut(|i| {
+                command = crate::shortcuts::take(i);
+                quit = self.settings.exit_with_esc && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            });
+        }
 
         // ---- drag and drop ----
         crate::dragout::filter_own_drops(ctx, &self.settings.temp_path());
@@ -2206,6 +2255,7 @@ impl eframe::App for App {
         self.ui_recover_dialog(ctx);
         self.ui_repair_dialog(ctx);
         self.ui_about_dialog(ctx);
+        self.ui_shortcuts_dialog(ctx);
         self.ui_comment_dialog(ctx);
         self.ui_find_dialog(ctx);
         self.ui_sfx_dialog(ctx);
@@ -2216,37 +2266,11 @@ impl eframe::App for App {
         self.ui_drop_overlay(ctx);
 
         // ---- deferred actions ----
-        match action {
-            Some(1) => {
-                if self.lightbox.is_some() {
-                    self.lightbox = None;
-                } else if self.dialogs.open_count() > 0 {
-                    self.close_top_dialog();
-                } else if self.settings.exit_with_esc {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-            Some(2) => self.open_archive_dialog(),
-            Some(3) => {
-                let inputs = Vec::new();
-                self.open_create_dialog(inputs);
-            }
-            Some(4) => self.open_extract_dialog(false),
-            Some(5) => self.test_archive(),
-            Some(6) => self.close_archive(),
-            Some(7) => self.dialogs.settings = true,
-            Some(8) => self.rename_selected(),
-            Some(9) => self.delete_selected(),
-            Some(10) => self.add_files_pressed(),
-            Some(11) => {
-                self.dialogs.find = true;
-                self.find.active = true;
-            }
-
-            Some(13) => self.dialogs.about = true,
-            Some(14) => self.settings.show_tree = !self.settings.show_tree,
-
-            _ => {}
+        if let Some(cmd) = command {
+            self.run_command(cmd);
+        }
+        if quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         // ---- window title ----
@@ -2325,6 +2349,9 @@ impl Dialogs {
         if self.about {
             n += 1;
         }
+        if self.shortcuts {
+            n += 1;
+        }
         if self.comment {
             n += 1;
         }
@@ -2348,6 +2375,66 @@ impl Dialogs {
 }
 
 impl App {
+    /// Run a keyboard shortcut's command.
+    pub fn run_command(&mut self, cmd: crate::shortcuts::Command) {
+        use crate::shortcuts::Command as C;
+        match cmd {
+            C::OpenArchive => self.open_archive_dialog(),
+            C::NewArchive => self.open_create_dialog(Vec::new()),
+            C::NewWindow => self.open_new_window(),
+            C::Extract => {
+                if self.can_extract() {
+                    self.open_extract_dialog(false);
+                }
+            }
+            C::Test => {
+                if self.has_archive() && !self.busy() {
+                    self.test_archive();
+                }
+            }
+            C::Scan => self.scan_archive(),
+            C::Find => {
+                self.dialogs.find = true;
+                self.find.active = true;
+            }
+            C::Refresh => {
+                if self.has_archive() {
+                    self.reload_after_change();
+                }
+            }
+            C::CloseArchive | C::StartScreen => {
+                if self.has_archive() {
+                    self.close_archive();
+                }
+            }
+            C::Settings => self.dialogs.settings = true,
+            C::ToggleTree => self.settings.show_tree = !self.settings.show_tree,
+            C::Rename => self.rename_selected(),
+            C::Delete => self.delete_selected(),
+            C::AddFiles => self.add_files_pressed(),
+            C::About => self.dialogs.about = true,
+        }
+    }
+
+    /// Start another SuperZip window.
+    pub fn open_new_window(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+    }
+
+    /// Ask the installed antivirus (AMSI) about the open archive.
+    pub fn scan_archive(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let Some(info) = &self.archive else { return };
+        let path = info.path.clone();
+        let verdict = crate::amsi::scan_file(&path);
+        let msg = format!("{}: {}", verdict.label(), path.display());
+        self.toast(&msg, verdict == crate::amsi::ScanVerdict::Detected);
+    }
+
     pub fn close_top_dialog(&mut self) {
         let d = &mut self.dialogs;
         if d.password.is_some() {
@@ -2368,6 +2455,8 @@ impl App {
             d.settings = false;
         } else if d.about {
             d.about = false;
+        } else if d.shortcuts {
+            d.shortcuts = false;
         } else if d.comment {
             d.comment = false;
         } else if d.find {
@@ -2483,6 +2572,8 @@ impl App {
             ctx.request_repaint();
         }
         theme::apply_palette(ctx, &self.settings, &self.palette);
+        // The title bar fades with the window and ends on the new theme.
+        crate::platform::apply_title_bar(self.palette.title_bar(self.dark));
     }
 
     pub fn opening(&self) -> bool {

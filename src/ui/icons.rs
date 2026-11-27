@@ -100,6 +100,8 @@ pub enum Icon {
     ZoomOut,
     Fullscreen,
     Bullet,
+    Volume,
+    Mute,
 }
 
 impl Icon {
@@ -175,6 +177,8 @@ impl Icon {
             Icon::ZoomOut => 0xE71F,
             Icon::Fullscreen => 0xE740,
             Icon::Bullet => 0xE915,
+            Icon::Volume => 0xE767,
+            Icon::Mute => 0xE74F,
         };
         char::from_u32(cp).unwrap_or('?')
     }
@@ -190,6 +194,7 @@ impl Icon {
             Icon::Copy | Icon::Paste | Icon::Document | Icon::Picture | Icon::Music | Icon::Video => Icon::New,
             Icon::Cut | Icon::Exit => Icon::Close,
             Icon::More | Icon::Bullet => Icon::Minus,
+            Icon::Volume | Icon::Mute => Icon::Info,
             Icon::Key | Icon::Shield => Icon::Lock,
             Icon::Rename => Icon::Edit,
             Icon::Wrench | Icon::Palette | Icon::Globe => Icon::Gear,

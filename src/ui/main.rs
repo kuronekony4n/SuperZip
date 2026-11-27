@@ -32,18 +32,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    // Brand mark
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(24.0, 24.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::same(6), p.accent);
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "SZ",
-                        FontId::proportional(10.0),
-                        p.accent_text,
-                    );
-                    ui.add_space(10.0);
+                    ui.add_space(2.0);
 
                     super::menu_button(ui, &p, "File", |ui| {
                         self.menu_file(ui);
@@ -130,7 +119,7 @@ impl App {
             ui.close();
             self.open_archive_dialog();
         }
-        ui.menu_button("Recent Files", |ui| {
+        super::submenu(ui, "Recent Files", |ui| {
             super::menu_enter(ui);
             if self.settings.recent.is_empty() {
                 ui.label(RichText::new("No Recent Files").color(self.palette.text_muted));
@@ -169,9 +158,7 @@ impl App {
         }
         if super::mi(ui, "New Window\tCtrl+Shift+N").clicked() {
             ui.close();
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).spawn();
-            }
+            self.open_new_window();
         }
         super::menu_sep(ui);
         if super::mi_enabled(ui, self.has_archive(), "Save As…")
@@ -213,11 +200,7 @@ impl App {
             .clicked()
         {
             ui.close();
-            if let Some(info) = &self.archive {
-                let verdict = crate::amsi::scan_file(&info.path);
-                let msg = format!("{}: {}", verdict.label(), info.path.display());
-                self.toast(&msg, verdict == crate::amsi::ScanVerdict::Detected);
-            }
+            self.scan_archive();
         }
         super::menu_sep(ui);
         if super::mi_enabled(ui, self.can_extract(), "Extract File…\tCtrl+E")
@@ -257,12 +240,7 @@ impl App {
             .clicked()
         {
             ui.close();
-            self.comment_text = self
-                .archive
-                .as_ref()
-                .and_then(|a| a.comment.clone())
-                .unwrap_or_default();
-            self.dialogs.comment = true;
+            self.open_comment_editor();
         }
         super::menu_sep(ui);
         if super::mi(ui, "Select All\tCtrl+A").clicked() {
@@ -295,16 +273,9 @@ impl App {
         if super::mi_check(ui, &mut tree, "TreeView Control\tF7").changed() {
             self.settings.show_tree = tree;
         }
-        let mut comment = self.settings.show_comment;
-        if super::mi_check(ui, &mut comment, "Archive Comment\tF8").changed() {
-            self.settings.show_comment = comment;
-            if comment {
-                self.comment_text = self
-                    .archive
-                    .as_ref()
-                    .and_then(|a| a.comment.clone())
-                    .unwrap_or_default();
-            }
+        let mut comment = self.settings.show_comment_pane;
+        if super::mi_check(ui, &mut comment, "Archive Comment").changed() {
+            self.settings.show_comment_pane = comment;
         }
         let mut preview = self.settings.show_preview;
         if super::mi_check(ui, &mut preview, "Preview Pane\tSpace").changed() {
@@ -314,7 +285,7 @@ impl App {
         if super::mi_check(ui, &mut status, "Status Bar").changed() {
             self.settings.show_status_bar = status;
         }
-        ui.menu_button("Toolbar", |ui| {
+        super::submenu(ui, "Toolbar", |ui| {
             super::menu_enter(ui);
             for size in [ToolbarSize::Large, ToolbarSize::Small, ToolbarSize::Hidden] {
                 let selected = self.settings.show_toolbar == size;
@@ -324,7 +295,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button("File List", |ui| {
+        super::submenu(ui, "File List", |ui| {
             super::menu_enter(ui);
             for view in ListViewMode::ALL {
                 let selected = self.settings.list_view == view;
@@ -334,7 +305,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Columns", |ui| {
+        super::submenu(ui, "Columns", |ui| {
             self.columns_menu(ui);
         });
         super::menu_sep(ui);
@@ -356,7 +327,7 @@ impl App {
             self.rows_signature.clear();
         }
         super::menu_sep(ui);
-        ui.menu_button("Code Page", |ui| {
+        super::submenu(ui, "Code Page", |ui| {
             super::menu_enter(ui);
             for (code, label) in CODEPAGES {
                 let selected = self.codepage == *code;
@@ -459,7 +430,7 @@ impl App {
             ui.close();
             self.dialogs.settings = true;
         }
-        ui.menu_button("Theme", |ui| {
+        super::submenu(ui, "Theme", |ui| {
             super::menu_enter(ui);
             for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
                 let selected = self.settings.theme_mode == mode;
@@ -469,7 +440,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Accent Colour", |ui| {
+        super::submenu(ui, "Accent Colour", |ui| {
             super::menu_enter(ui);
             for accent in Accent::ALL {
                 let selected = self.settings.accent == *accent;
@@ -484,7 +455,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Language", |ui| {
+        super::submenu(ui, "Language", |ui| {
             super::menu_enter(ui);
             let langs = crate::i18n::available();
             for lang in langs {
@@ -536,7 +507,7 @@ impl App {
         }
         if super::mi(ui, "Keyboard Shortcuts").clicked() {
             ui.close();
-            self.dialogs.about = true;
+            self.dialogs.shortcuts = true;
         }
     }
 
@@ -608,7 +579,7 @@ impl App {
                             p.hover,
                         );
                         refresh.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Refresh"));
-                        if refresh.on_hover_text("Refresh (F5)").clicked() {
+                        if refresh.on_hover_text("Refresh (Ctrl+R)").clicked() {
                             self.reload_after_change();
                         }
                         ui.add_space(2.0);
@@ -725,6 +696,21 @@ impl App {
             });
         });
                 ui.add_space(4.0);
+
+                let comment = self
+                    .archive
+                    .as_ref()
+                    .and_then(|a| a.comment.clone())
+                    .filter(|c| !c.trim().is_empty());
+                if let (true, Some(text)) = (self.settings.show_comment_pane, comment) {
+                    let max_h = (ui.available_height() * 0.7).max(90.0);
+                    egui::TopBottomPanel::bottom("sidebar_comment")
+                        .resizable(true)
+                        .default_height(170.0_f32.min(max_h))
+                        .height_range(70.0..=max_h)
+                        .frame(egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin { left: 0, right: 0, top: 10, bottom: 0 }))
+                        .show_inside(ui, |ui| self.sidebar_comment(ui, &p, &text));
+                }
 
                 let tree = self.tree.clone();
                 let Some(tree) = tree else { return };
@@ -868,21 +854,7 @@ impl App {
             }
         }
         if let Some(dir) = open {
-            if let Ok(files) = std::fs::read_dir(&dir) {
-                let mut first_archive = None;
-                for f in files.flatten() {
-                    let path = f.path();
-                    if path.is_file() && Format::detect(&path) != Format::Unsupported {
-                        first_archive = Some(path);
-                        break;
-                    }
-                }
-                if let Some(p) = first_archive {
-                    self.open_archive(p);
-                } else {
-                    let _ = crate::app::open_in_explorer(&dir);
-                }
-            }
+            self.open_archive_dialog_in(Some(dir));
         }
         ui.add_space(14.0);
         ui.label(RichText::new("RECENT").size(10.0).color(p.text_faint).strong());
@@ -1016,9 +988,6 @@ impl App {
                     self.column_header(ui);
                 }
                 self.file_list(ui);
-                if self.settings.show_comment {
-                    self.comment_panel(ui);
-                }
             });
     }
 
@@ -1454,12 +1423,9 @@ impl App {
             let resp = ui.interact(cell, egui::Id::new(("hdr", col.key)), Sense::click());
             hover_fill(ui, cell.shrink2(Vec2::new(1.0, 3.0)), resp.id.with("hov"), resp.hovered(), 5, p.hover);
             let active = self.sort.key == col.key;
-            let pos = if col.numeric {
-                Pos2::new(cell.max.x - 8.0, cell.center().y)
-            } else {
-                Pos2::new(cell.min.x + 6.0, cell.center().y)
-            };
-            let align = if col.numeric { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+            // Every column is left-aligned, header and cells alike.
+            let pos = Pos2::new(cell.min.x + CELL_INSET, cell.center().y);
+            let align = Align2::LEFT_CENTER;
             let label_rect = ui.painter().with_clip_rect(cell.shrink2(Vec2::new(2.0, 0.0)).intersect(ui.clip_rect())).text(
                 pos,
                 align,
@@ -1476,7 +1442,7 @@ impl App {
                     if self.sort.ascending { 1.0 } else { 0.0 },
                     anim::NORMAL,
                 );
-                let cx = if col.numeric { label_rect.min.x - 9.0 } else { label_rect.max.x + 9.0 };
+                let cx = label_rect.max.x + 9.0;
                 super::icons::paint_rotated(
                     ui.painter(),
                     Rect::from_center_size(Pos2::new(cx, cell.center().y), Vec2::splat(9.0)),
@@ -1581,37 +1547,37 @@ impl App {
         let c = &self.settings.columns;
         let mut cols = Vec::new();
         let mut fixed = 26.0; // chip
-        let mut specs: Vec<(SortKey, &'static str, f32, bool)> = Vec::new();
+        let mut specs: Vec<(SortKey, &'static str, f32)> = Vec::new();
         if c.original {
-            specs.push((SortKey::Size, "Original", 82.0, true));
+            specs.push((SortKey::Size, "Original", 82.0));
         }
         if c.compressed {
-            specs.push((SortKey::Packed, "Compressed", 84.0, true));
+            specs.push((SortKey::Packed, "Compressed", 84.0));
         }
         if c.kind {
-            specs.push((SortKey::Kind, "Type", 62.0, false));
+            specs.push((SortKey::Kind, "Type", 62.0));
         }
         if c.modified {
-            specs.push((SortKey::Modified, "Modified", 122.0, false));
+            specs.push((SortKey::Modified, "Modified", 122.0));
         }
         if c.method {
-            specs.push((SortKey::Method, "Method", 92.0, false));
+            specs.push((SortKey::Method, "Method", 92.0));
         }
         if c.encryption {
-            specs.push((SortKey::Encryption, "Encrypted", 76.0, false));
+            specs.push((SortKey::Encryption, "Encrypted", 76.0));
         }
         if c.crc {
-            specs.push((SortKey::Crc, "CRC", 74.0, true));
+            specs.push((SortKey::Crc, "CRC", 74.0));
         }
         if c.attributes {
-            specs.push((SortKey::Attributes, "Attr", 48.0, false));
+            specs.push((SortKey::Attributes, "Attr", 48.0));
         }
         for spec in specs.iter_mut() {
             if let Some(w) = c.widths.get(spec.1) {
                 spec.2 = *w;
             }
         }
-        for (_k, _l, w, _numeric) in &specs {
+        for (_k, _l, w) in &specs {
             fixed += *w;
         }
         let name_w = c
@@ -1624,16 +1590,14 @@ impl App {
             label: "Name",
             x: 30.0,
             width: name_w,
-            numeric: false,
         });
         let mut x = 30.0 + name_w;
-        for (k, l, w, numeric) in specs {
+        for (k, l, w) in specs {
             cols.push(Column {
                 key: k,
                 label: l,
                 x,
                 width: w,
-                numeric,
             });
             x += w;
         }
@@ -2023,7 +1987,7 @@ impl App {
     /// Right-click on empty space in the list.
     fn background_menu(&mut self, ui: &mut Ui) {
         super::menu_enter(ui);
-        ui.menu_button("View", |ui| {
+        super::submenu(ui, "View", |ui| {
             super::menu_enter(ui);
             let current = self.settings.list_view;
             for v in ListViewMode::ALL {
@@ -2034,7 +1998,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button("Sort by", |ui| {
+        super::submenu(ui, "Sort by", |ui| {
             super::menu_enter(ui);
             for key in [SortKey::Name, SortKey::Modified, SortKey::Kind, SortKey::Size, SortKey::Packed] {
                 let on = self.sort.key == key;
@@ -2045,7 +2009,7 @@ impl App {
             }
         });
         super::menu_sep(ui);
-        if super::mi(ui, "Refresh\tF5").clicked() {
+        if super::mi(ui, "Refresh\tCtrl+R").clicked() {
             ui.close();
             self.reload_after_change();
         }
@@ -2637,18 +2601,14 @@ impl App {
             let (text, color) = if is_up && col.key != SortKey::Name {
                 (String::new(), p.text_faint)
             } else if col.key == SortKey::Name {
-                (ellipsize(ui, &name, 12.5, col.width - 10.0), p.text)
+                (ellipsize(ui, &name, 12.5, col.width - CELL_INSET - 6.0), p.text)
             } else {
                 self.cell_text(i, col.key, p)
             };
             if text.is_empty() {
                 continue;
             }
-            let (pos, align) = if col.numeric {
-                (Pos2::new(cell.max.x - 8.0, cell.center().y), Align2::RIGHT_CENTER)
-            } else {
-                (Pos2::new(cell.min.x + 2.0, cell.center().y), Align2::LEFT_CENTER)
-            };
+            let (pos, align) = (Pos2::new(cell.min.x + CELL_INSET, cell.center().y), Align2::LEFT_CENTER);
             // Narrow columns clip their text instead of spilling over.
             ui.painter().with_clip_rect(cell.shrink2(Vec2::new(1.0, 0.0)).intersect(ui.clip_rect())).text(
                 pos,
@@ -2864,31 +2824,55 @@ impl App {
         let _ = is_dir;
     }
 
-    fn comment_panel(&mut self, ui: &mut Ui) {
-        let p = self.palette.clone();
-        ui.add_space(2.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(rect, 0, p.border);
+    /// Archive comment at the bottom of the navigation pane: resizable,
+    /// scrollable, selectable, with Copy and Edit.
+    fn sidebar_comment(&mut self, ui: &mut Ui, p: &crate::theme::Palette, text: &str) {
+        let t = anim::appear_t(ui.ctx(), egui::Id::new("sidebar_comment_in"), anim::NORMAL);
+        ui.set_opacity(t);
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            super::section_label(ui, &p, "Archive comment");
+            ui.label(RichText::new("COMMENT").size(10.0).color(p.text_faint).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(10.0);
-                if super::ghost_button(ui, &p, "Edit").clicked() {
-                    self.dialogs.comment = true;
+                if self.can_modify() {
+                    let edit = super::icons::icon_button(ui, super::icons::Icon::Edit, Vec2::splat(22.0), p.text_muted, p.sidebar, p.hover);
+                    if edit.on_hover_text("Edit comment").clicked() {
+                        self.open_comment_editor();
+                    }
+                }
+                let copy = super::icons::icon_button(ui, super::icons::Icon::Copy, Vec2::splat(22.0), p.text_muted, p.sidebar, p.hover);
+                if copy.on_hover_text("Copy comment").clicked() {
+                    ui.ctx().copy_text(text.to_string());
+                    self.toast("Comment copied", false);
                 }
             });
         });
-        let text = self
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(p.surface_alt)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .id_salt("sidebar_comment_scroll")
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).size(11.5).color(p.text_muted))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+            });
+    }
+
+    /// Load the current comment into the editor and open it.
+    pub fn open_comment_editor(&mut self) {
+        self.comment_text = self
             .archive
             .as_ref()
             .and_then(|a| a.comment.clone())
-            .unwrap_or_else(|| "No comment".into());
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            ui.label(RichText::new(text).size(11.5).color(p.text_muted));
-        });
-        ui.add_space(6.0);
+            .unwrap_or_default();
+        self.dialogs.comment = true;
     }
 
     // -------------------------------------------------------------------
@@ -3315,11 +3299,24 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 150.0).max(0.0) * 0.5);
-                ui.label(RichText::new("🔈").size(12.0).color(p.text_faint));
+                ui.add_space((ui.available_width() - 146.0).max(0.0) * 0.5);
+                // Speaker: click to mute / unmute (remembers the level).
+                let muted = self.audio.volume <= 0.001;
+                let icon = if muted { super::icons::Icon::Mute } else { super::icons::Icon::Volume };
+                let tip = if muted { "Unmute" } else { "Mute" };
+                let sp = super::icons::icon_button(ui, icon, Vec2::splat(28.0), p.text_muted, p.surface_alt, p.hover);
+                if sp.on_hover_text(tip).clicked() {
+                    let saved_id = egui::Id::new("volume_before_mute");
+                    if muted {
+                        let back = ui.ctx().data(|d| d.get_temp::<f32>(saved_id)).unwrap_or(0.8).max(0.05);
+                        self.audio.set_volume(back);
+                    } else {
+                        ui.ctx().data_mut(|d| d.insert_temp(saved_id, self.audio.volume));
+                        self.audio.set_volume(0.0);
+                    }
+                }
                 let mut v = self.audio.volume;
-                ui.spacing_mut().slider_width = 110.0;
-                if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).changed() {
+                if volume_bar(ui, p, &mut v) {
                     self.audio.set_volume(v);
                 }
             });
@@ -4131,8 +4128,10 @@ struct Column {
     label: &'static str,
     x: f32,
     width: f32,
-    numeric: bool,
 }
+
+/// Left padding of text inside a Details cell (header and rows share it).
+const CELL_INSET: f32 = 6.0;
 
 fn text_width_cached(ui: &Ui, text: &str, size: f32) -> f32 {
     ui.painter()
@@ -4258,4 +4257,45 @@ fn view_icon(v: ListViewMode) -> super::icons::Icon {
 /// Pending scroll offset from marquee auto-scroll, if any.
 fn take_marquee_scroll(ui: &Ui) -> Option<f32> {
     ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("marquee_scroll")))
+}
+
+/// Volume control for the audio preview: a visible track with the level
+/// filled in accent, a knob that grows on hover, drag/click to set, and
+/// the mouse wheel to nudge. Returns true when the level changed.
+fn volume_bar(ui: &mut Ui, p: &crate::theme::Palette, v: &mut f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(110.0, 24.0), Sense::click_and_drag());
+    let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width() - 12.0, 4.0));
+    let mut changed = false;
+    if resp.is_pointer_button_down_on() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let nv = ((pos.x - track.min.x) / track.width()).clamp(0.0, 1.0);
+            if (nv - *v).abs() > f32::EPSILON {
+                *v = nv;
+                changed = true;
+            }
+        }
+    }
+    if resp.hovered() {
+        let wheel = ui.input(|i| i.raw_scroll_delta.y);
+        if wheel != 0.0 {
+            *v = (*v + wheel.signum() * 0.05).clamp(0.0, 1.0);
+            changed = true;
+        }
+    }
+    let active = resp.hovered() || resp.dragged();
+    let ht = anim::hover_t(ui.ctx(), resp.id.with("hov"), active);
+    let shown = anim::value_t(ui.ctx(), resp.id.with("val"), *v, anim::FAST);
+    let painter = ui.painter();
+    painter.rect_filled(track, CornerRadius::same(2), p.border_strong);
+    let fill = Rect::from_min_max(track.min, Pos2::new(track.min.x + track.width() * shown, track.max.y));
+    painter.rect_filled(fill, CornerRadius::same(2), p.accent);
+    let knob = Pos2::new(fill.max.x, track.center().y);
+    painter.circle_filled(knob, 5.0 + 1.5 * ht, p.accent);
+    painter.circle_stroke(knob, 5.0 + 1.5 * ht, Stroke::new(2.0_f32, p.surface_alt));
+    if active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.widget_info(|| egui::WidgetInfo::slider(true, *v as f64, "Volume"));
+    let _ = resp.on_hover_text(format!("Volume {}%", (*v * 100.0).round() as i32));
+    changed
 }

@@ -7,6 +7,20 @@ use superzip::app::App;
 use superzip::settings::Settings;
 
 fn main() -> eframe::Result<()> {
+    // Explorer starts one process per selected item for "Add to archive";
+    // merge them so the user gets a single dialog.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--add") {
+        let mine: Vec<std::path::PathBuf> = args[1..].iter().map(std::path::PathBuf::from).collect();
+        match superzip::cli_actions::gather_add_paths(&mine) {
+            Some(all) => {
+                let mut merged = vec!["--add".to_string()];
+                merged.extend(all.iter().map(|p| p.to_string_lossy().into_owned()));
+                superzip::cli_actions::set_args(merged);
+            }
+            None => return Ok(()),
+        }
+    }
     let settings = Settings::load();
     let icon = superzip::theme::make_icon(64);
 

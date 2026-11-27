@@ -225,8 +225,26 @@ pub fn apply_palette(ctx: &egui::Context, settings: &Settings, p: &Palette) {
     style.spacing.icon_width = 15.0;
     style.spacing.icon_width_inner = 8.0;
     style.spacing.icon_spacing = 7.0;
-    style.spacing.scroll.bar_width = 10.0;
-    style.spacing.scroll.floating = false;
+    // Windows 11-style overlay scroll bars: a thin, translucent handle in
+    // the text colour (light on dark, dark on light) that widens and gains
+    // a faint track on hover. egui's default draws the handle in solid text
+    // colour, which reads as a glaring white bar in dark mode.
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 9.0,
+        floating_width: 3.0,
+        floating_allocated_width: 0.0,
+        handle_min_length: 24.0,
+        bar_inner_margin: 2.0,
+        bar_outer_margin: 2.0,
+        foreground_color: true,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.25,
+        dormant_handle_opacity: 0.28,
+        active_handle_opacity: 0.4,
+        interact_handle_opacity: 0.6,
+    };
     style.animation_time = if crate::ui::anim::enabled() { 0.16 } else { 0.0 };
     // Wheel scrolling glides instead of jumping a notch at a time.
     style.scroll_animation = if crate::ui::anim::enabled() {
@@ -307,47 +325,19 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
     crate::ui::icons::set_font_ready(icons_ready);
 }
 
-/// Programmatically drawn window icon (no binary assets in the repo).
+/// App icon, drawn in code (no binary assets in the repo).
+///
+/// A blue→violet squircle holding a white page with a folded corner and a
+/// zipper down its middle: the classic "zipped file", with a slider and pull
+/// tab. Every pixel is
+/// supersampled so edges stay smooth at any size, and fine detail (zipper
+/// teeth, the tab's hole) is dropped below 40 px where it would turn to mush.
 pub fn make_icon(size: u32) -> egui::IconData {
-    let s = size as f32;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let radius = s * 0.22;
-    for y in 0..size {
-        for x in 0..size {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            // Rounded square coverage.
-            let dx = (px - radius).max(0.0) + (px - (s - radius)).min(0.0);
-            let dy = (py - radius).max(0.0) + (py - (s - radius)).min(0.0);
-            let inside = dx * dx + dy * dy <= radius * radius || (px > radius && px < s - radius) || (py > radius && py < s - radius);
-            if !inside {
-                continue;
-            }
-            // Vertical gradient from indigo to blue.
-            let t = py / s;
-            let r = (58.0 * (1.0 - t) + 37.0 * t) as u8;
-            let g = (72.0 * (1.0 - t) + 99.0 * t) as u8;
-            let b = (196.0 * (1.0 - t) + 235.0 * t) as u8;
-            let mut col = [r, g, b, 255];
-            // Three white "archive layers".
-            let bar_h = (s * 0.075).max(1.0);
-            for (i, off) in [0.40f32, 0.545, 0.69].iter().enumerate() {
-                let cy = s * off;
-                let half_w = if i == 0 { s * 0.20 } else { s * 0.26 };
-                if (py - cy).abs() <= bar_h * 0.5 && (px - s * 0.5).abs() <= half_w {
-                    col = [255, 255, 255, 255];
-                }
-            }
-            let idx = ((y * size + x) * 4) as usize;
-            rgba[idx..idx + 4].copy_from_slice(&col);
-        }
-    }
-    egui::IconData {
-        rgba,
-        width: size,
-        height: size,
-    }
+    let rgba = render_icon(size);
+    egui::IconData { rgba, width: size, height: size }
 }
+
+pub use crate::icon_art::render_icon;
 
 /// Row background colour helper, shared by every list-ish view.
 pub fn row_bg(p: &Palette, selected: bool, hovered: bool, zebra: bool) -> Color32 {
@@ -408,6 +398,16 @@ impl Palette {
     pub fn surface_rgb(&self) -> (u8, u8, u8) {
         (self.surface.r(), self.surface.g(), self.surface.b())
     }
+
+    /// Native title-bar colours for this palette: the caption matches the
+    /// menu bar (which is painted with `surface`) and the text uses `text`.
+    pub fn title_bar(&self, dark: bool) -> crate::platform::TitleBar {
+        crate::platform::TitleBar {
+            dark,
+            caption: self.surface_rgb(),
+            text: (self.text.r(), self.text.g(), self.text.b()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -430,6 +430,32 @@ mod tests {
                 }
                 let c = contrast(p.accent_text, p.accent);
                 assert!(c >= 4.5, "accent_text on {accent:?} accent (dark={dark}) is {c:.2}:1");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::render_icon;
+
+    #[test]
+    fn icon_shape_and_transparency() {
+        for size in [16u32, 32, 48, 64, 256] {
+            let px = render_icon(size);
+            let n = size as usize;
+            let at = |x: usize, y: usize| &px[(y * n + x) * 4..(y * n + x) * 4 + 4];
+            assert_eq!(at(0, 0)[3], 0, "{size}: corner must be transparent");
+            assert_eq!(at(n / 2, n / 10)[3], 255, "{size}: tile must be opaque");
+            // The white page fills the middle-left.
+            let page = at(n * 3 / 10, n / 2);
+            assert!(page[0] > 200 && page[1] > 200 && page[2] > 200, "{size}: page should be near white: {page:?}");
+        }
+        // Optional preview: SZ_ICON_DUMP=<dir> cargo test icon_shape
+        if let Some(dir) = std::env::var_os("SZ_ICON_DUMP") {
+            for size in [16u32, 24, 32, 48, 64, 256] {
+                let img = image::RgbaImage::from_raw(size, size, render_icon(size)).unwrap();
+                img.save(std::path::Path::new(&dir).join(format!("icon-{size}.png"))).unwrap();
             }
         }
     }

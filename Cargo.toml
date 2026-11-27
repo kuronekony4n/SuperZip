@@ -16,6 +16,10 @@ name = "sz"
 path = "src/bin/superzip-cli.rs"
 
 [[bin]]
+name = "superzip-setup"
+path = "src/bin/superzip-setup.rs"
+
+[[bin]]
 name = "superzip-sfx"
 path = "src/bin/superzip-sfx.rs"
 
@@ -28,6 +32,8 @@ path = "src/lib.rs"
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 egui = "0.33"
 rfd = "0.17"
+# eframe's window handle, to style the native title bar.
+raw-window-handle = "0.6"
 # in-app audio preview (pure Rust decoders, WASAPI output)
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 
@@ -91,6 +97,10 @@ image = { version = "0.25", default-features = false, features = [
     "tiff",
     "ico",
 ] }
+
+[build-dependencies]
+# Encodes the large app-icon sizes embedded by build.rs.
+png = "0.18"
 
 [dev-dependencies]
 # Headless UI tests (no window is opened).

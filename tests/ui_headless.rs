@@ -42,6 +42,8 @@ fn harness(dir: &Path, settings_json: &str) -> Harness<'static, App> {
     unsafe { std::env::set_var("APPDATA", dir) };
     Harness::builder()
         .with_size(Vec2::new(1280.0, 820.0))
+        // Real-time frames, so double-clicks fall inside egui's 0.3 s window.
+        .with_step_dt(1.0 / 60.0)
         .build_eframe(|cc| App::new(cc))
 }
 
@@ -191,5 +193,80 @@ fn file_list_views_zoom_menus_and_marquee() {
     steps(&mut h, 2);
     assert!(h.state().selection.is_empty(), "click on empty space should clear the selection");
 
+    column_dividers(&mut h);
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn press(h: &mut Harness<'static, App>, at: Pos2, down: bool) {
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE });
+    h.step();
+}
+
+fn drag(h: &mut Harness<'static, App>, from: Pos2, dx: f32) {
+    h.event(Event::PointerMoved(from));
+    h.step();
+    press(h, from, true);
+    for k in 1..=8 {
+        h.event(Event::PointerMoved(from + Vec2::new(dx * k as f32 / 8.0, 0.0)));
+        h.step();
+    }
+    press(h, from + Vec2::new(dx, 0.0), false);
+    steps(h, 2);
+}
+
+/// (label, x, width) of the Details columns as the header lays them out.
+fn header_columns(h: &Harness<'static, App>) -> (egui::Rect, Vec<(&'static str, f32, f32)>) {
+    let rect: egui::Rect = h
+        .ctx
+        .data(|d| d.get_temp(egui::Id::new("details_header_rect")))
+        .expect("Details header was not drawn");
+    (rect, h.state().details_column_layout(rect.width()))
+}
+
+fn divider(rect: egui::Rect, cols: &[(&'static str, f32, f32)], label: &str) -> Pos2 {
+    let (_, x, w) = *cols.iter().find(|c| c.0 == label).unwrap();
+    Pos2::new(rect.min.x + x + w, rect.center().y)
+}
+
+/// Explorer behaviour: the divider on a column's right edge resizes that
+/// column (following the pointer) and shifts the columns after it.
+fn column_dividers(h: &mut Harness<'static, App>) {
+    h.state_mut().settings.set_view(ListViewMode::Details);
+    h.state_mut().settings.columns.widths.clear();
+    steps(h, 3);
+    let (rect, before) = header_columns(h);
+    let name_w = before[0].2;
+    let orig_x = before.iter().find(|c| c.0 == "Original").unwrap().1;
+
+    // Name | Original divider dragged left by 120.
+    drag(h, divider(rect, &before, "Name"), -120.0);
+    let (_, after) = header_columns(h);
+    let name_after = after[0].2;
+    assert!((name_after - (name_w - 120.0)).abs() < 1.5, "Name should follow the pointer: {name_w} -> {name_after}");
+    let orig_after = after.iter().find(|c| c.0 == "Original").unwrap();
+    assert!((orig_after.1 - (orig_x - 120.0)).abs() < 1.5, "Original should shift with the divider");
+    assert!((orig_after.2 - 82.0).abs() < 0.5, "Original keeps its own width");
+
+    // Original's right divider dragged left by 30 narrows Original only.
+    drag(h, divider(rect, &after, "Original"), -30.0);
+    let (_, after2) = header_columns(h);
+    let o = after2.iter().find(|c| c.0 == "Original").unwrap();
+    assert!((o.2 - 52.0).abs() < 1.5, "Original should be 52 wide, got {}", o.2);
+    assert!((after2[0].2 - name_after).abs() < 0.5, "Name must not change");
+
+    // Double-click a divider auto-fits that column to its content. Let a
+    // second pass first so earlier clicks don't make this a triple-click.
+    steps(h, 60);
+    let d = divider(rect, &after2, "Original");
+    h.event(Event::PointerMoved(d));
+    h.step();
+    for _ in 0..2 {
+        press(h, d, true);
+        press(h, d, false);
+    }
+    steps(h, 2);
+    let (_, fitted) = header_columns(h);
+    let o = fitted.iter().find(|c| c.0 == "Original").unwrap();
+    assert!(o.2 > 52.0 && o.2 < 200.0, "auto-fit width looks wrong: {}", o.2);
 }

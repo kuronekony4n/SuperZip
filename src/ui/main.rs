@@ -1441,10 +1441,11 @@ impl App {
         let p = self.palette.clone();
         let cols = self.details_columns(ui.available_width());
         let (rect, hdr) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("details_header_rect"), rect));
         ui.painter().rect_filled(rect, 0, p.header);
         let mut sort_click: Option<SortKey> = None;
         let mut resize: Option<(&'static str, f32)> = None;
-        let mut reset: Option<&'static str> = None;
+        let mut autofit: Option<Column> = None;
         for col in &cols {
             let cell = Rect::from_min_size(
                 Pos2::new(rect.min.x + col.x, rect.min.y),
@@ -1459,7 +1460,7 @@ impl App {
                 Pos2::new(cell.min.x + 6.0, cell.center().y)
             };
             let align = if col.numeric { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-            let label_rect = ui.painter().text(
+            let label_rect = ui.painter().with_clip_rect(cell.shrink2(Vec2::new(2.0, 0.0)).intersect(ui.clip_rect())).text(
                 pos,
                 align,
                 col.label,
@@ -1488,33 +1489,54 @@ impl App {
                 sort_click = Some(col.key);
             }
             let _ = resp.context_menu(|ui| self.columns_menu(ui));
-            // Divider handle on the left edge of every column after Name:
-            // dragging it left widens that column.
-            if col.key != SortKey::Name {
-                let handle = Rect::from_center_size(Pos2::new(cell.min.x, cell.center().y), Vec2::new(8.0, cell.height()));
-                let h = ui.interact(handle, egui::Id::new(("hdr_resize", col.key)), Sense::click_and_drag());
-                let ht = anim::hover_t(ui.ctx(), h.id.with("hov"), h.hovered() || h.dragged());
-                ui.painter().rect_filled(
-                    Rect::from_center_size(handle.center(), Vec2::new(1.0 + ht, cell.height() - 10.0 + 6.0 * ht)),
-                    0,
-                    anim::lerp_color(p.border, p.accent, ht),
-                );
-                if h.hovered() || h.dragged() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
-                }
-                if h.dragged() {
-                    resize = Some((col.label, (col.width - h.drag_delta().x).clamp(40.0, 600.0)));
-                }
-                if h.double_clicked() {
-                    reset = Some(col.label);
-                }
+        }
+        // Dividers on the right edge of every column, registered after all
+        // header cells so they sit on top and win clicks as well as drags.
+        // Dragging one resizes that column and shifts the ones after it.
+        for col in &cols {
+            let cell = Rect::from_min_size(
+                Pos2::new(rect.min.x + col.x, rect.min.y),
+                Vec2::new(col.width, rect.height()),
+            );
+            let handle = Rect::from_center_size(Pos2::new(cell.max.x, cell.center().y), Vec2::new(9.0, cell.height()));
+            let h = ui.interact(handle, egui::Id::new(("hdr_resize", col.key)), Sense::click_and_drag());
+            let active = h.hovered() || h.dragged();
+            let ht = anim::hover_t(ui.ctx(), h.id.with("hov"), active);
+            ui.painter().rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(cell.max.x, cell.center().y),
+                    Vec2::new(1.0 + ht, cell.height() - 12.0 + 8.0 * ht),
+                ),
+                0,
+                anim::lerp_color(anim::with_alpha(p.border, 0.8), p.accent, ht),
+            );
+            if active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+            }
+            let start_id = egui::Id::new("hdr_resize_start");
+            if h.drag_started() {
+                ui.ctx().data_mut(|d| d.insert_temp(start_id, col.width));
+            }
+            if h.dragged() {
+                // Follow the pointer exactly: width = start + total drag.
+                let start = ui.ctx().data(|d| d.get_temp::<f32>(start_id)).unwrap_or(col.width);
+                let moved = ui.input(|i| match (i.pointer.press_origin(), i.pointer.hover_pos()) {
+                    (Some(a), Some(b)) => b.x - a.x,
+                    _ => 0.0,
+                });
+                let min = if col.key == SortKey::Name { 80.0 } else { 36.0 };
+                resize = Some((col.label, (start + moved).clamp(min, 1200.0)));
+            }
+            if h.double_clicked() {
+                autofit = Some(col.clone());
             }
         }
         if let Some((label, w)) = resize {
             self.settings.columns.widths.insert(label.to_string(), w.round());
         }
-        if let Some(label) = reset {
-            self.settings.columns.widths.remove(label);
+        if let Some(col) = autofit {
+            let w = self.autofit_width(ui, &col);
+            self.settings.columns.widths.insert(col.label.to_string(), w);
         }
         let _ = hdr.context_menu(|ui| self.columns_menu(ui));
         if let Some(k) = sort_click {
@@ -1529,6 +1551,11 @@ impl App {
             0,
             p.border,
         );
+    }
+
+    /// (label, x offset, width) of each Details column for a list `width`.
+    pub fn details_column_layout(&self, width: f32) -> Vec<(&'static str, f32, f32)> {
+        self.details_columns(width).into_iter().map(|c| (c.label, c.x, c.width)).collect()
     }
 
     /// Column chooser (header right-click and View › Columns).
@@ -1587,7 +1614,11 @@ impl App {
         for (_k, _l, w, _numeric) in &specs {
             fixed += *w;
         }
-        let name_w = (width - fixed - 12.0).max(120.0);
+        let name_w = c
+            .widths
+            .get("Name")
+            .copied()
+            .unwrap_or_else(|| (width - fixed - 12.0).max(120.0));
         cols.push(Column {
             key: SortKey::Name,
             label: "Name",
@@ -2588,12 +2619,6 @@ impl App {
         if !is_up {
             self.paint_entry_icon(ui, chip, &ext, is_dir, false, None, false, p);
         }
-        let row = &self.rows[i];
-        let info = self.archive.as_ref();
-        let entry: Option<&Entry> = match row {
-            ListRow::File(idx) => info.and_then(|a| a.entries.iter().find(|e| e.index == *idx)),
-            _ => None,
-        };
         if is_up {
             super::icons::paint(
                 ui,
@@ -2611,89 +2636,89 @@ impl App {
             );
             let (text, color) = if is_up && col.key != SortKey::Name {
                 (String::new(), p.text_faint)
+            } else if col.key == SortKey::Name {
+                (ellipsize(ui, &name, 12.5, col.width - 10.0), p.text)
             } else {
-                match col.key {
-                SortKey::Name => {
-                    let label = ellipsize(ui, &name, 12.5, col.width - 10.0);
-                    (label, p.text)
-                }
-                SortKey::Size => match row {
-                    ListRow::Dir { size, .. } => (
-                        if *size > 0 {
-                            format_size(*size)
-                        } else {
-                            String::new()
-                        },
-                        p.text_muted,
-                    ),
-                    _ => (
-                        entry.map(|e| format_size(e.size)).unwrap_or_default(),
-                        p.text_muted,
-                    ),
-                },
-                SortKey::Packed => (
-                    entry
-                        .map(|e| {
-                            if e.is_dir || e.packed == 0 {
-                                String::new()
-                            } else {
-                                format_size(e.packed)
-                            }
-                        })
-                        .unwrap_or_default(),
-                    p.text_muted,
-                ),
-                SortKey::Encryption => (
+                self.cell_text(i, col.key, p)
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let (pos, align) = if col.numeric {
+                (Pos2::new(cell.max.x - 8.0, cell.center().y), Align2::RIGHT_CENTER)
+            } else {
+                (Pos2::new(cell.min.x + 2.0, cell.center().y), Align2::LEFT_CENTER)
+            };
+            // Narrow columns clip their text instead of spilling over.
+            ui.painter().with_clip_rect(cell.shrink2(Vec2::new(1.0, 0.0)).intersect(ui.clip_rect())).text(
+                pos,
+                align,
+                &text,
+                FontId::proportional(if col.key == SortKey::Name { 12.5 } else { 11.5 }),
+                color,
+            );
+        }
+    }
+
+    /// Text and colour of one Details cell (not Name, which is the row's
+    /// name ellipsized to fit).
+    fn cell_text(&self, i: usize, key: SortKey, p: &crate::theme::Palette) -> (String, Color32) {
+        let Some(row) = self.rows.get(i) else { return (String::new(), p.text_faint) };
+        let entry: Option<&Entry> = match row {
+            ListRow::File(idx) => self.archive.as_ref().and_then(|a| a.entries.iter().find(|e| e.index == *idx)),
+            _ => None,
+        };
+        match key {
+            SortKey::Name => (self.row_identity(i).0, p.text),
+            SortKey::Size => match row {
+                ListRow::Dir { size, .. } => (if *size > 0 { format_size(*size) } else { String::new() }, p.text_muted),
+                _ => (entry.map(|e| format_size(e.size)).unwrap_or_default(), p.text_muted),
+            },
+            SortKey::Packed => (
+                entry
+                    .map(|e| if e.is_dir || e.packed == 0 { String::new() } else { format_size(e.packed) })
+                    .unwrap_or_default(),
+                p.text_muted,
+            ),
+            SortKey::Encryption => {
+                let encrypted = entry.map(|e| e.encrypted).unwrap_or(false);
+                (
                     entry
                         .and_then(|e| e.enc_method.clone())
-                        .unwrap_or_else(|| {
-                            if entry.map(|e| e.encrypted).unwrap_or(false) {
-                                "AES".to_string()
-                            } else {
-                                String::new()
-                            }
-                        }),
-                    if entry.map(|e| e.encrypted).unwrap_or(false) {
-                        p.warning
-                    } else {
-                        p.text_faint
-                    },
-                ),
-                SortKey::Kind => (entry.map(|e| e.kind_label()).unwrap_or("Folder".into()), p.text_faint),
-                SortKey::Modified => (
-                    match row {
-                        ListRow::Dir { modified, .. } => format_datetime(modified),
-                        _ => format_datetime(&entry.and_then(|e| e.modified)),
-                    },
-                    p.text_faint,
-                ),
-                SortKey::Method => (entry.map(|e| e.method.clone()).unwrap_or_default(), p.text_faint),
-                SortKey::Crc => (format_crc(entry.and_then(|e| e.crc)), p.text_faint),
-                SortKey::Attributes => (
-                    entry.map(|e| e.attributes_text()).unwrap_or_default(),
-                    p.text_faint,
-                ),
-                }
-            };
-            let pos = if col.numeric {
-                Pos2::new(cell.max.x - 8.0, cell.center().y)
-            } else {
-                Pos2::new(cell.min.x + 2.0, cell.center().y)
-            };
+                        .unwrap_or_else(|| if encrypted { "AES".to_string() } else { String::new() }),
+                    if encrypted { p.warning } else { p.text_faint },
+                )
+            }
+            SortKey::Kind => (entry.map(|e| e.kind_label()).unwrap_or("Folder".into()), p.text_faint),
+            SortKey::Modified => (
+                match row {
+                    ListRow::Dir { modified, .. } => format_datetime(modified),
+                    _ => format_datetime(&entry.and_then(|e| e.modified)),
+                },
+                p.text_faint,
+            ),
+            SortKey::Method => (entry.map(|e| e.method.clone()).unwrap_or_default(), p.text_faint),
+            SortKey::Crc => (format_crc(entry.and_then(|e| e.crc)), p.text_faint),
+            SortKey::Attributes => (entry.map(|e| e.attributes_text()).unwrap_or_default(), p.text_faint),
+        }
+    }
+
+    /// Width that fits the header and the widest cell of a column
+    /// (Explorer's double-click-on-divider). Scans at most 5000 rows.
+    fn autofit_width(&self, ui: &Ui, col: &Column) -> f32 {
+        let p = &self.palette;
+        let (size, pad) = if col.key == SortKey::Name { (12.5, 14.0) } else { (11.5, 18.0) };
+        let mut w = text_width_cached(ui, col.label, 11.5) + 24.0;
+        for i in 0..self.rows.len().min(5000) {
+            if matches!(self.rows.get(i), Some(ListRow::Up)) && col.key != SortKey::Name {
+                continue;
+            }
+            let (text, _) = self.cell_text(i, col.key, p);
             if !text.is_empty() {
-                ui.painter().text(
-                    pos,
-                    if col.numeric {
-                        Align2::RIGHT_CENTER
-                    } else {
-                        Align2::LEFT_CENTER
-                    },
-                    &text,
-                    FontId::proportional(if col.key == SortKey::Name { 12.5 } else { 11.5 }),
-                    color,
-                );
+                w = w.max(super::text_width(ui, &text, size) + pad);
             }
         }
+        w.ceil()
     }
 
     fn select_row(&mut self, i: usize, shift: bool, ctrl: bool) {

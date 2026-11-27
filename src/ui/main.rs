@@ -2968,6 +2968,10 @@ impl App {
             PvAction::OpenNested(n) => self.open_nested(&n),
             PvAction::Navigate(dir) => self.navigate(dir),
             PvAction::Extract => self.open_extract_dialog(false),
+            PvAction::OpenLink(url) => {
+                let from = self.preview.as_ref().map(|pv| pv.name.clone()).unwrap_or_default();
+                self.open_link(&url, &from);
+            }
         }
     }
 
@@ -3054,34 +3058,64 @@ impl App {
                 lines,
                 encoding,
                 truncated,
+                links,
+                markdown,
             } => {
                 let mut copy = false;
                 let mut wrap = self.text_wrap;
+                let mut source = self.markdown_source;
+                let rendered = markdown.is_some() && !source;
+                // ---- toolbar: info on the left, controls on the right ----------
                 ui.horizontal(|ui| {
-                    let lang = crate::preview::language(&ext).unwrap_or("Text");
-                    let mut info = format!("{lang} · {lines} lines · {encoding}");
-                    if *truncated {
-                        info.push_str(" · first 2 MB");
-                    }
-                    ui.label(RichText::new(info).size(11.0).color(p.text_faint));
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Copy").on_hover_text("Copy the text").clicked() {
+                        if super::pane_icon_button(ui, p, super::icons::Icon::Copy, "Copy all text", true) {
                             copy = true;
                         }
-                        ui.toggle_value(&mut wrap, RichText::new("Wrap").size(11.0));
+                        if !rendered && super::pill_toggle(ui, p, "Wrap", wrap, "Wrap long lines") {
+                            wrap = !wrap;
+                        }
+                        if markdown.is_some() {
+                            let mut show_rendered = !source;
+                            if super::segmented_small(ui, p, &mut show_rendered, &[(true, "Preview"), (false, "Source")]) {
+                                source = !show_rendered;
+                            }
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let lang = crate::preview::language(&ext).unwrap_or("Text");
+                            let mut info = format!("{lang} · {lines} lines · {encoding}");
+                            if *truncated {
+                                info.push_str(" · first 2 MB");
+                            }
+                            ui.add(egui::Label::new(RichText::new(info).size(11.0).color(p.text_faint)).truncate());
+                        });
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 let frame = egui::Frame::new()
                     .fill(p.surface)
                     .stroke(Stroke::new(1.0_f32, p.border))
                     .corner_radius(CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(6));
+                    .inner_margin(if rendered { egui::Margin::symmetric(14, 10) } else { egui::Margin::same(6) });
+                let mut clicked: Option<String> = None;
                 frame.show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     let font = FontId::monospace(12.0);
-                    if wrap {
+                    if let (Some(doc), false) = (markdown, source) {
                         egui::ScrollArea::vertical()
+                            .id_salt(("md_view", name))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                // Keep content clear of the overlay scroll bar.
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin { right: 10, ..Default::default() })
+                                    .show(ui, |ui| {
+                                        clicked = super::markdown::show(ui, p, doc);
+                                    });
+                            });
+                    } else if wrap {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("text_wrap", name))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 // Wrapped layout is not virtualised; cap the size.
@@ -3094,10 +3128,9 @@ impl App {
                                 } else {
                                     text.as_str()
                                 };
-                                ui.add(
-                                    egui::Label::new(RichText::new(shown).font(font.clone()).color(p.text))
-                                        .wrap_mode(egui::TextWrapMode::Wrap),
-                                );
+                                let n = links.partition_point(|r| r.end <= shown.len());
+                                let (job, l) = super::markdown::text_job(shown, 0, &links[..n], &font, p.text, p);
+                                clicked = super::markdown::linked_label(ui, job, &l, true);
                             });
                     } else {
                         let row_h = ui.fonts_mut(|f| f.row_height(&font));
@@ -3105,18 +3138,26 @@ impl App {
                         let digits = starts.len().to_string().len() as f32;
                         let gutter = digits * char_w + 14.0;
                         let content_w = gutter + *max_len as f32 * char_w + 16.0;
+                        // `show_rows` sizes rows with the item spacing in effect
+                        // when it is called, so zero it here (not inside the
+                        // closure) or the last rows of the view stay blank.
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         egui::ScrollArea::both()
+                            .id_salt(("text_rows", name))
                             .auto_shrink([false, false])
                             .show_rows(ui, row_h, starts.len(), |ui, range| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
                                 for li in range {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(content_w.max(ui.available_width()), row_h),
-                                        Sense::hover(),
-                                    );
                                     let start = starts[li];
                                     let end = starts.get(li + 1).map(|e| e.saturating_sub(1)).unwrap_or(text.len());
                                     let line = text.get(start..end.max(start)).unwrap_or("");
+                                    let first = links.partition_point(|r| r.end <= start);
+                                    let last = first + links[first..].partition_point(|r| r.start < end);
+                                    let line_links = &links[first..last];
+                                    let sense = if line_links.is_empty() { Sense::hover() } else { Sense::click() };
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        Vec2::new(content_w.max(ui.available_width()), row_h),
+                                        sense,
+                                    );
                                     ui.painter().text(
                                         Pos2::new(rect.min.x + gutter - 10.0, rect.center().y),
                                         Align2::RIGHT_CENTER,
@@ -3124,21 +3165,36 @@ impl App {
                                         font.clone(),
                                         p.text_faint,
                                     );
-                                    ui.painter().text(
-                                        Pos2::new(rect.min.x + gutter, rect.center().y),
-                                        Align2::LEFT_CENTER,
-                                        line,
-                                        font.clone(),
-                                        p.text,
-                                    );
+                                    let x = rect.min.x + gutter;
+                                    if line_links.is_empty() {
+                                        ui.painter().text(
+                                            Pos2::new(x, rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            line,
+                                            font.clone(),
+                                            p.text,
+                                        );
+                                    } else {
+                                        let (job, l) = super::markdown::text_job(line, start, line_links, &font, p.text, p);
+                                        let galley = ui.painter().layout_job(job);
+                                        let origin = Pos2::new(x, rect.center().y - galley.size().y * 0.5);
+                                        if let Some(u) = super::markdown::link_hit(ui, &resp, &galley, origin, &l) {
+                                            clicked = Some(u);
+                                        }
+                                        ui.painter().galley(origin, galley, p.text);
+                                    }
                                 }
                             });
                     }
                 });
+                if let Some(url) = clicked {
+                    *action = PvAction::OpenLink(url);
+                }
                 if copy {
                     ui.ctx().copy_text(text.clone());
                 }
                 self.text_wrap = wrap;
+                self.markdown_source = source;
             }
             PreviewState::Hex { bytes, total } => {
                 let mut info = format!("Binary · {}", format_size(*total));
@@ -4068,6 +4124,8 @@ enum PvAction {
     OpenNested(String),
     Navigate(String),
     Extract,
+    /// A link in a text or Markdown preview.
+    OpenLink(String),
 }
 
 /// Light/dark checks behind images so transparency is visible.

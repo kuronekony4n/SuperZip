@@ -97,6 +97,7 @@ image = { version = "0.25", default-features = false, features = [
     "tiff",
     "ico",
 ] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [build-dependencies]
 # Encodes the large app-icon sizes embedded by build.rs.

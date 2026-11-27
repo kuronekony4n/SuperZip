@@ -280,6 +280,8 @@ pub struct App {
     /// Full-window image viewer, open over the main window.
     pub lightbox: Option<Lightbox>,
     pub text_wrap: bool,
+    /// Show Markdown files as source instead of rendered.
+    pub markdown_source: bool,
     /// Keyboard cursor in the file list (row key, like the selection).
     pub cursor_key: Option<String>,
     /// Row the list should scroll into view on the next frame.
@@ -383,6 +385,10 @@ pub enum PreviewState {
         lines: usize,
         encoding: &'static str,
         truncated: bool,
+        /// Byte ranges of web links in `text`, in order.
+        links: Vec<std::ops::Range<usize>>,
+        /// Parsed document for Markdown files.
+        markdown: Option<crate::markdown::Doc>,
     },
     Hex {
         bytes: Vec<u8>,
@@ -531,6 +537,7 @@ impl App {
             audio: crate::audio::AudioPlayer::default(),
             lightbox: None,
             text_wrap: false,
+            markdown_source: false,
             cursor_key: None,
             scroll_to_key: None,
             list_viewport: (0.0, 0.0, 10, 1),
@@ -1984,6 +1991,8 @@ impl App {
                     lines,
                     encoding,
                     truncated,
+                    links,
+                    markdown,
                 }) => {
                     let mut starts = vec![0];
                     let mut max_len = 0;
@@ -2006,6 +2015,8 @@ impl App {
                         lines,
                         encoding,
                         truncated,
+                        links,
+                        markdown,
                     }
                 }
                 Ok(Payload::Hex { bytes, total }) => PreviewState::Hex { bytes, total },
@@ -2069,6 +2080,40 @@ impl App {
     }
 
     /// Open an entry with the program Windows associates with it.
+    /// Follow a link clicked in a text or Markdown preview of `from`.
+    /// Web addresses open in the browser; relative paths jump to that entry
+    /// inside the archive.
+    pub fn open_link(&mut self, url: &str, from: &str) {
+        let url = url.trim();
+        if url.is_empty() || url.starts_with('#') {
+            return;
+        }
+        let lower = url.to_ascii_lowercase();
+        if lower.starts_with("www.") || lower.contains(':') {
+            let web = if lower.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
+            if !crate::platform::open_url(&web) {
+                self.toast("This kind of link can't be opened", true);
+            }
+            return;
+        }
+        let Some(target) = resolve_relative(from, url) else {
+            self.toast("Link points outside the archive", true);
+            return;
+        };
+        let Some(info) = self.archive.clone() else { return };
+        let is_dir = info.find(&target).map(|e| e.is_dir).unwrap_or(false)
+            || self.tree.as_ref().and_then(|t| t.node(&target)).is_some();
+        if is_dir {
+            self.navigate(target);
+        } else if info.find(&target).is_some() {
+            let parent = target.rfind('/').map(|i| target[..i].to_string()).unwrap_or_default();
+            self.navigate(parent);
+            self.focus_key(target);
+        } else {
+            self.toast(&format!("Not found in this archive: {target}"), true);
+        }
+    }
+
     pub fn open_entry_external(&mut self, name: &str) {
         let is_exe = matches!(
             name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(),
@@ -2669,3 +2714,59 @@ pub fn summary_line(info: &ArchiveInfo, tree: &Tree) -> String {
 
 #[allow(dead_code)]
 fn unused_map(_m: HashMap<String, u8>) {}
+
+/// Resolve a relative link found in archive entry `from` to an entry name
+/// (query, fragment and `%xx` escapes removed). `None` if it climbs above the
+/// archive root.
+pub fn resolve_relative(from: &str, link: &str) -> Option<String> {
+    let link = link.split(['#', '?']).next().unwrap_or("");
+    let link = percent_decode(link).replace('\\', "/");
+    let mut parts: Vec<&str> = if link.starts_with('/') {
+        Vec::new()
+    } else {
+        let dir = from.rfind('/').map(|i| &from[..i]).unwrap_or("");
+        dir.split('/').filter(|p| !p.is_empty()).collect()
+    };
+    for seg in link.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+            if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::resolve_relative;
+
+    #[test]
+    fn relative_links() {
+        assert_eq!(resolve_relative("docs/README.md", "guide.md").as_deref(), Some("docs/guide.md"));
+        assert_eq!(resolve_relative("docs/README.md", "../img/a%20b.png#x").as_deref(), Some("img/a b.png"));
+        assert_eq!(resolve_relative("docs/README.md", "/LICENSE").as_deref(), Some("LICENSE"));
+        assert_eq!(resolve_relative("README.md", "../../etc"), None);
+    }
+}

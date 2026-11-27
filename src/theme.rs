@@ -269,6 +269,13 @@ pub fn apply_palette(ctx: &egui::Context, settings: &Settings, p: &Palette) {
     ctx.set_style(style);
 }
 
+/// Font family for bold text; see [`install_fonts`].
+pub const BOLD_FAMILY: &str = "bold";
+
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
+}
+
 /// Load fonts: the system icon font (always, for interface icons) and, when
 /// enabled, Segoe UI plus CJK fallbacks so the app blends in with Windows.
 pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
@@ -319,9 +326,17 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
             list.extend(extra.iter().map(|s| s.to_string()));
         }
     }
-    if icons_ready || !extra.is_empty() {
-        ctx.set_fonts(fonts);
+    // Bold text (Markdown headings, **strong**): Segoe UI Bold when loaded,
+    // otherwise the regular face. Always registered so lookups never fail.
+    let mut bold: Vec<String> = Vec::new();
+    if fonts.font_data.contains_key("segoe-b") {
+        bold.push("segoe-b".to_owned());
     }
+    if let Some(list) = fonts.families.get(&FontFamily::Proportional) {
+        bold.extend(list.iter().filter(|n| n.as_str() != "segoe-b").cloned());
+    }
+    fonts.families.insert(FontFamily::Name(BOLD_FAMILY.into()), bold);
+    ctx.set_fonts(fonts);
     crate::ui::icons::set_font_ready(icons_ready);
 }
 

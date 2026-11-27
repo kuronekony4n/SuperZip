@@ -106,6 +106,10 @@ pub enum Payload {
         lines: usize,
         encoding: &'static str,
         truncated: bool,
+        /// Byte ranges of URLs in `text`, in order.
+        links: Vec<std::ops::Range<usize>>,
+        /// Parsed document for Markdown files.
+        markdown: Option<crate::markdown::Doc>,
     },
     Hex {
         bytes: Vec<u8>,
@@ -316,7 +320,8 @@ fn load(req: &Req) -> Result<Payload, String> {
             Kind::Text => Ok(if looks_binary(&bytes) {
                 hex(bytes)
             } else {
-                decode_text(&bytes)
+                let ext = req.name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                decode_text(&bytes, crate::markdown::is_markdown(&ext))
             }),
             _ => Ok(hex(bytes)),
         },
@@ -359,7 +364,10 @@ pub fn looks_binary(bytes: &[u8]) -> bool {
     control * 20 > head.len().max(1)
 }
 
-fn decode_text(bytes: &[u8]) -> Payload {
+/// Markdown larger than this is shown as source only.
+const MARKDOWN_MAX_BYTES: usize = 512 * 1024;
+
+fn decode_text(bytes: &[u8], markdown: bool) -> Payload {
     let truncated = bytes.len() > TEXT_MAX_BYTES;
     let slice = &bytes[..bytes.len().min(TEXT_MAX_BYTES)];
     let (text, encoding) = if slice.starts_with(&[0xFF, 0xFE]) {
@@ -380,12 +388,85 @@ fn decode_text(bytes: &[u8]) -> Payload {
     // Normalise line endings and tabs for display.
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
     let lines = text.lines().count().max(1);
+    let links = find_links(&text);
+    let markdown = (markdown && text.len() <= MARKDOWN_MAX_BYTES).then(|| crate::markdown::parse(&text));
     Payload::Text {
         text,
         lines,
         encoding,
         truncated,
+        links,
+        markdown,
     }
+}
+
+/// Byte ranges of web links in plain text: `http(s)://`, `ftp://`,
+/// `mailto:` and bare `www.` addresses. Trailing punctuation and unbalanced
+/// closing brackets are left out, so "(see https://x.org)." links just the URL.
+pub fn find_links(text: &str) -> Vec<std::ops::Range<usize>> {
+    const STARTS: [&str; 5] = ["https://", "http://", "ftp://", "mailto:", "www."];
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if !matches!(c, b'h' | b'H' | b'f' | b'F' | b'm' | b'M' | b'w' | b'W') {
+            i += 1;
+            continue;
+        }
+        // Must start a word: "xhttp://" or "awww." is not a link.
+        if i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'.') {
+            i += 1;
+            continue;
+        }
+        let Some(prefix) = STARTS
+            .iter()
+            .find(|p| b.len() >= i + p.len() && b[i..i + p.len()].eq_ignore_ascii_case(p.as_bytes()))
+        else {
+            i += 1;
+            continue;
+        };
+        let mut end = i + prefix.len();
+        while end < b.len() {
+            let c = b[end];
+            // ASCII only: CJK text often follows a URL without a space.
+            if c <= b' ' || c >= 0x7F || matches!(c, b'<' | b'>' | b'"' | b'`' | b'{' | b'}' | b'|' | b'\\' | b'^') {
+                break;
+            }
+            end += 1;
+        }
+        // Trim trailing punctuation and unbalanced closers.
+        loop {
+            let Some(&last) = b[..end].last() else { break };
+            let unbalanced = |open: u8, close: u8| {
+                last == close && {
+                    let s = &b[i..end];
+                    s.iter().filter(|&&x| x == close).count() > s.iter().filter(|&&x| x == open).count()
+                }
+            };
+            if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'*' | b'_')
+                || unbalanced(b'(', b')')
+                || unbalanced(b'[', b']')
+            {
+                end -= 1;
+            } else {
+                break;
+            }
+        }
+        let body = &text[i + prefix.len()..end];
+        let ok = match *prefix {
+            "www." => body.contains('.') && body.len() > 2,
+            "mailto:" => body.contains('@'),
+            _ => body.len() > 1 && !body.starts_with('/'),
+        };
+        if ok {
+            out.push(i..end);
+            i = end;
+        } else {
+            i += prefix.len();
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -411,7 +492,7 @@ mod tests {
 
     #[test]
     fn text_decoding() {
-        let Payload::Text { text, lines, encoding, truncated } = decode_text(b"a\r\nb\tc\n") else {
+        let Payload::Text { text, lines, encoding, truncated, .. } = decode_text(b"a\r\nb\tc\n", false) else {
             panic!("expected text");
         };
         assert_eq!(text, "a\nb    c\n");
@@ -423,10 +504,21 @@ mod tests {
     #[test]
     fn utf16_text() {
         let bytes = [0xFF, 0xFE, b'h', 0, b'i', 0];
-        let Payload::Text { text, encoding, .. } = decode_text(&bytes) else {
+        let Payload::Text { text, encoding, .. } = decode_text(&bytes, false) else {
             panic!("expected text");
         };
         assert_eq!(text, "hi");
         assert_eq!(encoding, "UTF-16 LE");
+    }
+
+    #[test]
+    fn link_detection() {
+        let t = "Visit https://example.com/a_(b). Or (www.site.org), mailto:me@x.io!";
+        let found: Vec<&str> = find_links(t).into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, ["https://example.com/a_(b)", "www.site.org", "mailto:me@x.io"]);
+        // CJK right after the URL, and non-links.
+        let t = "配布元：https://booth.pm/ja/items/1の説明 shttp://no http:// www.x";
+        let found: Vec<&str> = find_links(t).into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, ["https://booth.pm/ja/items/1"]);
     }
 }

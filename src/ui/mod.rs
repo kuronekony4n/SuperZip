@@ -4,6 +4,7 @@ pub mod anim;
 pub mod dialogs;
 pub mod icons;
 pub mod main;
+pub mod markdown;
 pub mod passman;
 pub mod settings;
 
@@ -1697,14 +1698,35 @@ pub fn segmented<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str)],
 ) -> bool {
+    segmented_sized(ui, p, value, options, 30.0, 12.5, 14.0)
+}
+
+/// Compact [`segmented`] for toolbars inside panes.
+pub fn segmented_small<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    segmented_sized(ui, p, value, options, 24.0, 11.5, 9.0)
+}
+
+fn segmented_sized<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut T,
+    options: &[(T, &str)],
+    height: f32,
+    font: f32,
+    pad: f32,
+) -> bool {
     let mut changed = false;
-    let pad = 14.0;
     let widths: Vec<f32> = options
         .iter()
-        .map(|(_, l)| text_width(ui, l, 12.5) + pad * 2.0)
+        .map(|(_, l)| text_width(ui, l, font) + pad * 2.0)
         .collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0;
-    let (outer, _) = ui.allocate_exact_size(Vec2::new(total, 30.0), egui::Sense::hover());
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(total, height), egui::Sense::hover());
     ui.painter()
         .rect_filled(outer, CornerRadius::same(8), p.surface_sunken);
     ui.painter().rect_stroke(
@@ -1740,7 +1762,7 @@ pub fn segmented<T: PartialEq + Copy>(
         }
         let fg = anim::lerp_color(anim::lerp_color(p.text_muted, p.text, h), p.text, s);
         ui.painter()
-            .text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(12.5), fg);
+            .text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(font), fg);
         focus_ring(ui, &resp, r);
         if resp.clicked() && !selected {
             *value = *opt;
@@ -1748,6 +1770,62 @@ pub fn segmented<T: PartialEq + Copy>(
         }
     }
     changed
+}
+
+/// Small pill that toggles an option (e.g. "Wrap" above a text preview).
+/// Returns `true` when clicked; the caller flips the value.
+pub fn pill_toggle(ui: &mut Ui, p: &Palette, label: &str, on: bool, tip: &str) -> bool {
+    let w = text_width(ui, label, 11.5) + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label));
+    let h = anim::hover_t(ui.ctx(), resp.id.with("hov"), resp.hovered());
+    let s = anim::hover_t(ui.ctx(), resp.id.with("on"), on);
+    let radius = CornerRadius::same(6);
+    let base = anim::lerp_color(Color32::TRANSPARENT, p.hover, h);
+    ui.painter().rect_filled(rect, radius, anim::lerp_color(base, p.accent_soft, s));
+    let edge = anim::lerp_color(anim::lerp_color(p.border, p.border_strong, h), anim::with_alpha(p.accent, 0.6), s);
+    ui.painter()
+        .rect_stroke(rect, radius, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+    let fg = anim::lerp_color(anim::lerp_color(p.text_muted, p.text, h), p.accent, s);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.5), fg);
+    focus_ring(ui, &resp, rect);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Square icon button for pane toolbars, with an outline like [`pill_toggle`].
+/// After a click it can show a check mark for a moment (`confirm`), e.g. for Copy.
+pub fn pane_icon_button(ui: &mut Ui, p: &Palette, icon: icons::Icon, tip: &str, confirm: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
+    let h = anim::hover_t(ui.ctx(), resp.id.with("hov"), resp.hovered());
+    let radius = CornerRadius::same(6);
+    ui.painter()
+        .rect_filled(rect, radius, anim::lerp_color(Color32::TRANSPARENT, p.hover, h));
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, anim::lerp_color(p.border, p.border_strong, h)),
+        egui::StrokeKind::Inside,
+    );
+    let done_id = resp.id.with("done");
+    let now = ui.input(|i| i.time);
+    let done_at = ui.ctx().data(|d| d.get_temp::<f64>(done_id));
+    let showing = confirm && done_at.is_some_and(|t| now - t < 1.4);
+    let (glyph, fg) = if showing {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        (icons::Icon::Check, p.success)
+    } else {
+        (icon, anim::lerp_color(p.text_muted, p.text, h))
+    };
+    icons::paint(ui, Rect::from_center_size(rect.center(), Vec2::splat(13.0)), glyph, fg, p.surface, 1.4);
+    focus_ring(ui, &resp, rect);
+    let clicked = resp
+        .on_hover_text(if showing { "Copied" } else { tip })
+        .clicked();
+    if clicked && confirm {
+        ui.ctx().data_mut(|d| d.insert_temp(done_id, now));
+    }
+    clicked
 }
 
 /// Tinted message strip (errors, warnings, results).

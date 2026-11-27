@@ -17,6 +17,7 @@ pub mod icon_art;
 #[cfg(windows)]
 pub mod installer;
 pub mod jobs;
+pub mod markdown;
 pub mod model;
 pub mod passman;
 pub mod platform;

@@ -142,6 +142,39 @@ fn find_main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     search.found
 }
 
+/// Open a web address in the default browser (or mail client for
+/// `mailto:`). Only these schemes are accepted; anything else is refused.
+pub fn open_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "ftp://", "mailto:"].iter().any(|s| lower.starts_with(s))
+        || url.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        rc as isize > 32
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn().is_ok()
+    }
+}
+
 /// Move a file to the Recycle Bin. Returns `false` when unsupported.
 pub fn move_to_recycle_bin(path: &std::path::Path) -> bool {
     #[cfg(windows)]

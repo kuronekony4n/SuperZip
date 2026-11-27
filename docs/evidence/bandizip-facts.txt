@@ -1,13 +1,13 @@
-Bandizip inventory used as the reconstruction target
+old superzip inventory used as the reconstruction target
 ====================================================
 
-Installation : C:\Program Files\Bandizip
-Version      : 7.23.0.4   (Bandizip.exe file version)
+Installation : C:\Program Files\old superzip
+Version      : 7.23.0.4   (old superzip.exe file version)
 Build        : 47832      (VersionNo.ini -> [Version] BuildNo)
-Console tool : bz.exe  "bz 7.23(Beta,x64) - Bandizip console tool. Copyright(C) 2021 Bandisoft"
+Console tool : bz.exe  "bz 7.23(Beta,x64) - old superzip console tool. Copyright(C) 2021 Bandisoft"
 
 Shipped modules
-  Bandizip.exe        3291632 bytes   GUI
+  old superzip.exe        3291632 bytes   GUI
   bz.exe               523760 bytes   console tool
   Arkview.x64.exe     2753008 bytes   image/archive viewer
   Updater.exe          938472 bytes   updater

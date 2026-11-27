@@ -16,7 +16,8 @@ fn a(rgb: (u8, u8, u8), alpha: u8) -> Color32 {
 
 #[derive(Clone, Debug)]
 pub struct Palette {
-    pub dark: bool,    pub bg: Color32,
+    pub dark: bool,
+    pub bg: Color32,
     pub surface: Color32,
     pub surface_alt: Color32,
     pub surface_sunken: Color32,
@@ -30,6 +31,8 @@ pub struct Palette {
     pub accent_hover: Color32,
     pub accent_text: Color32,
     pub accent_soft: Color32,
+    /// Very faint accent used for glows and drop-zone fills.
+    pub accent_glow: Color32,
     pub selection: Color32,
     pub hover: Color32,
     pub header: Color32,
@@ -39,7 +42,8 @@ pub struct Palette {
     pub shadow: Color32,
 }
 
-pub fn palette(dark: bool, accent: Accent) -> Palette {    let acc = if dark {
+pub fn palette(dark: bool, accent: Accent) -> Palette {
+    let acc = if dark {
         accent.dark_rgb()
     } else {
         accent.light_rgb()
@@ -56,12 +60,13 @@ pub fn palette(dark: bool, accent: Accent) -> Palette {    let acc = if dark {
             border_strong: c((58, 65, 78)),
             text: c((230, 232, 236)),
             text_muted: c((156, 163, 175)),
-            text_faint: c((110, 118, 132)),
+            text_faint: c((134, 142, 156)), // ≥4.5:1 on surfaces (WCAG AA)
             accent: c(acc),
             accent_hover: c(lighten(acc, 26)),
-            accent_text: c((12, 14, 18)),
+            accent_text: crate::ui::readable_on(c(acc)),
             accent_soft: a(acc, 40),
-            selection: a(acc, 62),
+            accent_glow: a(acc, 22),
+            selection: a(acc, 52),
             hover: c((37, 42, 51)),
             header: c((27, 31, 38)),
             danger: c((248, 113, 113)),
@@ -81,11 +86,12 @@ pub fn palette(dark: bool, accent: Accent) -> Palette {    let acc = if dark {
             border_strong: c((205, 211, 220)),
             text: c((24, 28, 35)),
             text_muted: c((97, 106, 120)),
-            text_faint: c((140, 149, 162)),
+            text_faint: c((104, 112, 125)), // ≥4.5:1 on white / bg
             accent: c(acc),
             accent_hover: c(darken(acc, 18)),
-            accent_text: c((255, 255, 255)),
+            accent_text: crate::ui::readable_on(c(acc)),
             accent_soft: a(acc, 26),
+            accent_glow: a(acc, 16),
             selection: a(acc, 38),
             hover: c((241, 244, 248)),
             header: c((250, 251, 253)),
@@ -113,7 +119,8 @@ fn darken(rgb: (u8, u8, u8), by: u8) -> (u8, u8, u8) {
     )
 }
 
-pub fn is_dark_now(_ctx: &egui::Context, mode: ThemeMode) -> bool {    match mode {
+pub fn is_dark_now(_ctx: &egui::Context, mode: ThemeMode) -> bool {
+    match mode {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
         ThemeMode::System => !crate::platform::system_prefers_light(),
@@ -138,7 +145,14 @@ pub fn apply(ctx: &egui::Context, settings: &Settings, system_dark: bool) {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
     };
-    let p = palette(dark, settings.accent);
+    apply_palette(ctx, settings, &palette(dark, settings.accent));
+}
+
+/// Apply the egui style for an explicit palette (used while crossfading
+/// between themes, when the palette is an interpolation of two).
+pub fn apply_palette(ctx: &egui::Context, settings: &Settings, p: &Palette) {
+    let dark = p.dark;
+    let p = p.clone();
 
     let mut style = (*ctx.style()).clone();
     let mut v = if dark {
@@ -213,7 +227,16 @@ pub fn apply(ctx: &egui::Context, settings: &Settings, system_dark: bool) {
     style.spacing.icon_spacing = 7.0;
     style.spacing.scroll.bar_width = 10.0;
     style.spacing.scroll.floating = false;
-    style.animation_time = 0.12;
+    style.animation_time = if crate::ui::anim::enabled() { 0.16 } else { 0.0 };
+    // Wheel scrolling glides instead of jumping a notch at a time.
+    style.scroll_animation = if crate::ui::anim::enabled() {
+        egui::style::ScrollAnimation {
+            points_per_second: 1600.0,
+            duration: egui::Rangef::new(0.12, 0.24),
+        }
+    } else {
+        egui::style::ScrollAnimation::none()
+    };
 
     // Typography ----------------------------------------------------------
     let s = settings.font_scale.clamp(0.8, 1.6);
@@ -228,57 +251,60 @@ pub fn apply(ctx: &egui::Context, settings: &Settings, system_dark: bool) {
     ctx.set_style(style);
 }
 
-/// Load a UI font. Uses Segoe UI on Windows when available so the app blends
-/// in with the rest of the desktop; otherwise egui's bundled fonts are used.
+/// Load fonts: the system icon font (always, for interface icons) and, when
+/// enabled, Segoe UI plus CJK fallbacks so the app blends in with Windows.
 pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
-    if !settings.use_system_font {
-        return;
-    }
     let mut fonts = egui::FontDefinitions::default();
+    let load = |path: &str| std::fs::read(path).ok().map(|b| std::sync::Arc::new(egui::FontData::from_owned(b)));
+
+    // Interface icons: Segoe Fluent Icons (Win11) or Segoe MDL2 Assets (Win10).
+    let icon_font = ["C:/Windows/Fonts/SegoeIcons.ttf", "C:/Windows/Fonts/segmdl2.ttf"]
+        .into_iter()
+        .find_map(load);
+    let icons_ready = icon_font.is_some();
+    if let Some(data) = icon_font {
+        fonts.font_data.insert("icons".to_owned(), data);
+        fonts.families.insert(
+            FontFamily::Name(crate::ui::icons::FAMILY.into()),
+            vec!["icons".to_owned()],
+        );
+    }
+
     let mut extra: Vec<&str> = Vec::new();
-
-    for (name, path) in [
-        ("segoe", "C:/Windows/Fonts/segoeui.ttf"),
-        ("segoe-b", "C:/Windows/Fonts/segoeuib.ttf"),
-    ] {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            extra.push(name);
-        }
-    }
-    // CJK fallback so file names in Japanese / Chinese / Korean are readable.
-    for (name, path) in [
-        ("cjk", "C:/Windows/Fonts/msyh.ttc"),
-        ("cjk2", "C:/Windows/Fonts/simsun.ttc"),
-        ("kr", "C:/Windows/Fonts/malgun.ttf"),
-    ] {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            extra.push(name);
+    if settings.use_system_font {
+        for (name, path) in [
+            ("segoe", "C:/Windows/Fonts/segoeui.ttf"),
+            ("segoe-b", "C:/Windows/Fonts/segoeuib.ttf"),
+            // CJK fallback so file names in Japanese / Chinese / Korean are readable.
+            ("cjk", "C:/Windows/Fonts/msyh.ttc"),
+            ("cjk2", "C:/Windows/Fonts/simsun.ttc"),
+            ("kr", "C:/Windows/Fonts/malgun.ttf"),
+        ] {
+            if let Some(data) = load(path) {
+                fonts.font_data.insert(name.to_owned(), data);
+                extra.push(name);
+            }
         }
     }
 
-    if extra.is_empty() {
-        return;
-    }
-
-    if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-        let mut new_list = Vec::new();
-        if fonts.font_data.contains_key("segoe") {
-            new_list.push("segoe".to_string());
+    if !extra.is_empty() {
+        if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
+            let mut new_list = Vec::new();
+            if fonts.font_data.contains_key("segoe") {
+                new_list.push("segoe".to_string());
+            }
+            new_list.extend(list.iter().cloned());
+            new_list.extend(extra.iter().filter(|n| **n != "segoe").map(|s| s.to_string()));
+            *list = new_list;
         }
-        new_list.extend(list.iter().cloned());
-        new_list.extend(extra.iter().map(|s| s.to_string()));
-        *list = new_list;
+        if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
+            list.extend(extra.iter().map(|s| s.to_string()));
+        }
     }
-    if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
-        list.extend(extra.iter().map(|s| s.to_string()));
+    if icons_ready || !extra.is_empty() {
+        ctx.set_fonts(fonts);
     }
-    ctx.set_fonts(fonts);
+    crate::ui::icons::set_font_ready(icons_ready);
 }
 
 /// Programmatically drawn window icon (no binary assets in the repo).
@@ -344,8 +370,67 @@ pub fn density_padding(d: Density) -> Vec2 {
 }
 
 impl Palette {
+    /// Interpolate every colour token; `dark` follows the target.
+    pub fn lerp(from: &Palette, to: &Palette, t: f32) -> Palette {
+        use crate::ui::anim::lerp_color as l;
+        Palette {
+            dark: to.dark,
+            bg: l(from.bg, to.bg, t),
+            surface: l(from.surface, to.surface, t),
+            surface_alt: l(from.surface_alt, to.surface_alt, t),
+            surface_sunken: l(from.surface_sunken, to.surface_sunken, t),
+            sidebar: l(from.sidebar, to.sidebar, t),
+            border: l(from.border, to.border, t),
+            border_strong: l(from.border_strong, to.border_strong, t),
+            text: l(from.text, to.text, t),
+            text_muted: l(from.text_muted, to.text_muted, t),
+            text_faint: l(from.text_faint, to.text_faint, t),
+            accent: l(from.accent, to.accent, t),
+            accent_hover: l(from.accent_hover, to.accent_hover, t),
+            accent_text: l(from.accent_text, to.accent_text, t),
+            accent_soft: l(from.accent_soft, to.accent_soft, t),
+            accent_glow: l(from.accent_glow, to.accent_glow, t),
+            selection: l(from.selection, to.selection, t),
+            hover: l(from.hover, to.hover, t),
+            header: l(from.header, to.header, t),
+            danger: l(from.danger, to.danger, t),
+            success: l(from.success, to.success, t),
+            warning: l(from.warning, to.warning, t),
+            shadow: l(from.shadow, to.shadow, t),
+        }
+    }
+
+    pub fn same_as(&self, other: &Palette) -> bool {
+        self.dark == other.dark && self.bg == other.bg && self.accent == other.accent
+    }
+
     /// Surface colour as RGB, used for the native caption colour.
     pub fn surface_rgb(&self) -> (u8, u8, u8) {
         (self.surface.r(), self.surface.g(), self.surface.b())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::contrast;
+
+    /// Text tokens must meet WCAG AA (4.5:1) on the surfaces they sit on,
+    /// for every theme and accent.
+    #[test]
+    fn palette_contrast_meets_wcag_aa() {
+        for &dark in &[false, true] {
+            for &accent in Accent::ALL {
+                let p = palette(dark, accent);
+                for (name, fg) in [("text", p.text), ("text_muted", p.text_muted), ("text_faint", p.text_faint)] {
+                    for (bg_name, bg) in [("surface", p.surface), ("surface_alt", p.surface_alt), ("bg", p.bg)] {
+                        let c = contrast(fg, bg);
+                        assert!(c >= 4.5, "{name} on {bg_name} (dark={dark}) is {c:.2}:1");
+                    }
+                }
+                let c = contrast(p.accent_text, p.accent);
+                assert!(c >= 4.5, "accent_text on {accent:?} accent (dark={dark}) is {c:.2}:1");
+            }
+        }
     }
 }

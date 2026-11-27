@@ -1,11 +1,31 @@
-//! Vector icons drawn with egui primitives.
+//! Interface icons.
 //!
-//! Emoji glyphs are not available in the default font stack, so every icon in
-//! the interface is painted from lines and shapes. This keeps the rendering
-//! identical on every Windows install and lets the icons inherit the accent
-//! colour.
+//! Icons come from the system icon font (Segoe Fluent Icons on Windows 11,
+//! Segoe MDL2 Assets on Windows 10), loaded at runtime like Segoe UI, so they
+//! match Explorer exactly and stay crisp at any size. When neither font is
+//! present the icons are painted from egui primitives instead.
 
-use eframe::egui::{Color32, Pos2, Rect, Shape, Stroke, Ui, Vec2};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke, Ui, Vec2};
+
+static FONT_READY: AtomicBool = AtomicBool::new(false);
+
+/// Font family name the icon font is registered under.
+pub const FAMILY: &str = "icons";
+
+/// Called by `theme::install_fonts` once the icon font is registered.
+pub fn set_font_ready(ready: bool) {
+    FONT_READY.store(ready, Ordering::Relaxed);
+}
+
+pub fn font_ready() -> bool {
+    FONT_READY.load(Ordering::Relaxed)
+}
+
+pub fn font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(FAMILY.into()))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -27,6 +47,7 @@ pub enum Icon {
     Downloads,
     Folder,
     ChevronRight,
+    ChevronLeft,
     ChevronDown,
     Close,
     Check,
@@ -41,15 +62,186 @@ pub enum Icon {
     Grid,
     Rows,
     ArrowUp,
+    Back,
+    Forward,
+    View,
+    PreviewPane,
+    DetailsPane,
+    ViewDetails,
+    ViewSmall,
+    ViewMedium,
+    ViewLarge,
+    ViewXL,
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Sort,
+    Filter,
+    More,
+    Help,
+    Key,
+    Comment,
+    Warning,
+    Rename,
+    Picture,
+    Music,
+    Video,
+    Document,
+    Wrench,
+    Palette,
+    Globe,
+    Shield,
+    Exit,
+    History,
+    Play,
+    Pause,
+    ZoomIn,
+    ZoomOut,
+    Fullscreen,
+    Bullet,
+}
+
+impl Icon {
+    /// Codepoint in Segoe Fluent Icons / Segoe MDL2 Assets.
+    pub fn glyph(self) -> char {
+        let cp: u32 = match self {
+            Icon::Open => 0xE838,
+            Icon::Folder => 0xE8B7,
+            Icon::Extract => 0xE896,
+            Icon::New => 0xE8F4,
+            Icon::Add => 0xE8E5,
+            Icon::Delete => 0xE74D,
+            Icon::Test => 0xE9D5,
+            Icon::Find | Icon::Search => 0xE721,
+            Icon::Columns => 0xE8FD,
+            Icon::Refresh => 0xE72C,
+            Icon::Gear => 0xE713,
+            Icon::Sun => 0xE706,
+            Icon::Moon => 0xE708,
+            Icon::Home => 0xE80F,
+            Icon::Desktop => 0xE7F4,
+            Icon::Documents | Icon::Document => 0xE8A5,
+            Icon::Downloads => 0xE896,
+            Icon::ChevronRight => 0xE76C,
+            Icon::ChevronLeft => 0xE76B,
+            Icon::ChevronDown => 0xE70D,
+            Icon::Close => 0xE711,
+            Icon::Check => 0xE73E,
+            Icon::Lock => 0xE72E,
+            Icon::Archive => 0xF012,
+            Icon::Info => 0xE946,
+            Icon::Save => 0xE74E,
+            Icon::Edit => 0xE70F,
+            Icon::Plus => 0xE710,
+            Icon::Minus => 0xE738,
+            Icon::Grid => 0xF0E2,
+            Icon::Rows => 0xE8FD,
+            Icon::ArrowUp => 0xE74A,
+            Icon::Back => 0xE72B,
+            Icon::Forward => 0xE72A,
+            Icon::View => 0xE890,
+            Icon::PreviewPane => 0xE89F,
+            Icon::DetailsPane => 0xE8A0,
+            Icon::ViewDetails => 0xE8FD,
+            Icon::ViewSmall => 0xE71D,
+            Icon::ViewMedium => 0xF0E2,
+            Icon::ViewLarge => 0xE91B,
+            Icon::ViewXL => 0xF16B,
+            Icon::Copy => 0xE8C8,
+            Icon::Cut => 0xE8C6,
+            Icon::Paste => 0xE77F,
+            Icon::SelectAll => 0xE8B3,
+            Icon::Sort => 0xE8CB,
+            Icon::Filter => 0xE71C,
+            Icon::More => 0xE712,
+            Icon::Help => 0xE897,
+            Icon::Key => 0xE8D7,
+            Icon::Comment => 0xE90A,
+            Icon::Warning => 0xE7BA,
+            Icon::Rename => 0xE8AC,
+            Icon::Picture => 0xE8B9,
+            Icon::Music => 0xE8D6,
+            Icon::Video => 0xE714,
+            Icon::Wrench => 0xE90F,
+            Icon::Palette => 0xE790,
+            Icon::Globe => 0xE909,
+            Icon::Shield => 0xEA18,
+            Icon::Exit => 0xE7E8,
+            Icon::History => 0xE81C,
+            Icon::Play => 0xE768,
+            Icon::Pause => 0xE769,
+            Icon::ZoomIn => 0xE8A3,
+            Icon::ZoomOut => 0xE71F,
+            Icon::Fullscreen => 0xE740,
+            Icon::Bullet => 0xE915,
+        };
+        char::from_u32(cp).unwrap_or('?')
+    }
+
+    /// Closest hand-drawn icon, for systems without the icon font.
+    fn vector_fallback(self) -> Icon {
+        match self {
+            Icon::Back => Icon::ChevronLeft,
+            Icon::Forward => Icon::ChevronRight,
+            Icon::View | Icon::ViewMedium | Icon::ViewLarge | Icon::ViewXL | Icon::SelectAll => Icon::Grid,
+            Icon::ViewDetails | Icon::ViewSmall | Icon::Sort | Icon::Filter => Icon::Rows,
+            Icon::PreviewPane | Icon::DetailsPane | Icon::Comment | Icon::Help | Icon::Warning => Icon::Info,
+            Icon::Copy | Icon::Paste | Icon::Document | Icon::Picture | Icon::Music | Icon::Video => Icon::New,
+            Icon::Cut | Icon::Exit => Icon::Close,
+            Icon::More | Icon::Bullet => Icon::Minus,
+            Icon::Key | Icon::Shield => Icon::Lock,
+            Icon::Rename => Icon::Edit,
+            Icon::Wrench | Icon::Palette | Icon::Globe => Icon::Gear,
+            Icon::History => Icon::Refresh,
+            Icon::Play | Icon::Pause | Icon::Fullscreen => Icon::ChevronRight,
+            Icon::ZoomIn | Icon::ZoomOut => Icon::Search,
+            other => other,
+        }
+    }
 }
 
 fn pt(r: Rect, x: f32, y: f32) -> Pos2 {
     Pos2::new(r.min.x + r.width() * x, r.min.y + r.height() * y)
 }
 
-/// Paint `icon` inside `rect`.
+/// Paint `icon` centred inside `rect`.
 pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f32) {
-    let p = ui.painter();
+    paint_with(ui.painter(), rect, icon, color, bg, w);
+}
+
+/// Same as [`paint`], on any painter (layers, overlays).
+pub fn paint_with(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f32) {
+    if font_ready() {
+        let size = rect.width().min(rect.height()).max(1.0);
+        // The icon fonts put the glyph square on the em box, so centring on
+        // the row box (ascent+descent) needs no correction beyond rounding.
+        p.text(rect.center(), Align2::CENTER_CENTER, icon.glyph(), font(size), color);
+        return;
+    }
+    paint_vector(p, rect, icon.vector_fallback(), color, bg, w);
+}
+
+/// Paint `icon` rotated by `angle` radians about the centre of `rect`.
+pub fn paint_rotated(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, angle: f32) {
+    if !font_ready() || angle.abs() < 1e-3 {
+        let icon = if !font_ready() && angle > std::f32::consts::FRAC_PI_4 && icon == Icon::ChevronRight {
+            Icon::ChevronDown
+        } else {
+            icon
+        };
+        paint_with(p, rect, icon, color, Color32::TRANSPARENT, 1.3);
+        return;
+    }
+    let size = rect.width().min(rect.height()).max(1.0);
+    let galley = p.layout_no_wrap(icon.glyph().to_string(), font(size), color);
+    let half = galley.size() * 0.5;
+    let rot = egui::emath::Rot2::from_angle(angle);
+    let pos = rect.center() - rot * half;
+    p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(angle));
+}
+
+fn paint_vector(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f32) {
     let stroke = Stroke::new(w, color);
     let r = rect.shrink(rect.width() * 0.12);
     match icon {
@@ -142,35 +334,33 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f3
             ));
         }
         Icon::Gear => {
+            // Cog: an outline with 8 square teeth and a hole in the middle,
+            // deliberately unlike the sun's separate rays.
             let c = pt(r, 0.5, 0.5);
-            p.circle_stroke(c, r.width() * 0.26, stroke);
-            for i in 0..8 {
-                let a = std::f32::consts::TAU * (i as f32 / 8.0);
-                let inner = Pos2::new(
-                    c.x + r.width() * 0.32 * a.cos(),
-                    c.y + r.width() * 0.32 * a.sin(),
-                );
-                let outer = Pos2::new(
-                    c.x + r.width() * 0.46 * a.cos(),
-                    c.y + r.width() * 0.46 * a.sin(),
-                );
-                p.line_segment([inner, outer], stroke);
+            let (outer, inner) = (r.width() * 0.48, r.width() * 0.34);
+            let teeth = 8;
+            let mut pts = Vec::with_capacity(teeth * 4);
+            for i in 0..teeth {
+                let base = std::f32::consts::TAU * (i as f32 / teeth as f32);
+                let step = std::f32::consts::TAU / teeth as f32;
+                for (frac, rad) in [(0.0, inner), (0.18, outer), (0.50, outer), (0.68, inner)] {
+                    let a = base + step * frac;
+                    pts.push(Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin()));
+                }
             }
+            p.add(Shape::closed_line(pts, stroke));
+            p.circle_stroke(c, r.width() * 0.14, stroke);
         }
         Icon::Sun => {
+            // Solid disc with short rays.
             let c = pt(r, 0.5, 0.5);
-            p.circle_stroke(c, r.width() * 0.22, stroke);
+            p.circle_filled(c, r.width() * 0.20, color);
+            let ray = Stroke::new(w.max(1.6), color);
             for i in 0..8 {
                 let a = std::f32::consts::TAU * (i as f32 / 8.0);
-                let inner = Pos2::new(
-                    c.x + r.width() * 0.32 * a.cos(),
-                    c.y + r.width() * 0.32 * a.sin(),
-                );
-                let outer = Pos2::new(
-                    c.x + r.width() * 0.46 * a.cos(),
-                    c.y + r.width() * 0.46 * a.sin(),
-                );
-                p.line_segment([inner, outer], stroke);
+                let inner = Pos2::new(c.x + r.width() * 0.33 * a.cos(), c.y + r.width() * 0.33 * a.sin());
+                let outer = Pos2::new(c.x + r.width() * 0.47 * a.cos(), c.y + r.width() * 0.47 * a.sin());
+                p.line_segment([inner, outer], ray);
             }
         }
         Icon::Moon => {
@@ -225,6 +415,12 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f3
         Icon::ChevronRight => {
             p.add(Shape::line(
                 vec![pt(r, 0.36, 0.16), pt(r, 0.68, 0.50), pt(r, 0.36, 0.84)],
+                stroke,
+            ));
+        }
+        Icon::ChevronLeft => {
+            p.add(Shape::line(
+                vec![pt(r, 0.64, 0.16), pt(r, 0.32, 0.50), pt(r, 0.64, 0.84)],
                 stroke,
             ));
         }
@@ -318,8 +514,8 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, bg: Color32, w: f3
                 Stroke::NONE,
             ));
         }
+        _ => {}
     }
-    let _ = Vec2::ZERO;
 }
 
 /// Convenience: an interactive icon button.
@@ -332,11 +528,12 @@ pub fn icon_button(
     hover_bg: Color32,
 ) -> eframe::egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, eframe::egui::Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, eframe::egui::CornerRadius::same(6), hover_bg);
-    }
-    paint(ui, rect.shrink(4.0), icon, fg, bg, 1.4);
+    let t = super::hover_fill(ui, rect, resp.id.with("hov"), resp.hovered(), 6, hover_bg);
+    let pt = super::anim::hover_t_with(ui.ctx(), resp.id.with("press"), resp.is_pointer_button_down_on(), 0.08);
+    let edge = (rect.width().min(rect.height()) - 10.0).clamp(10.0, 18.0) - 1.5 * pt;
+    let inner = Rect::from_center_size(rect.center(), Vec2::splat(edge));
+    paint(ui, inner, icon, super::anim::lerp_color(fg, ui.visuals().override_text_color.unwrap_or(fg), t), bg, 1.4);
+    super::focus_ring(ui, &resp, rect);
     resp
 }
 

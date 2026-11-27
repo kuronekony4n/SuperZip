@@ -89,22 +89,88 @@ impl Accent {
     }
 }
 
+/// File-list layout. Mirrors Explorer's views (minus List/Tiles/Content).
+///
+/// Older settings files stored `List` and `Icons`; the aliases map them onto
+/// the new variants so a stale value never resets the whole settings file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ListViewMode {
+    #[serde(alias = "List")]
     Details,
-    List,
-    Icons,
+    SmallIcons,
+    #[serde(alias = "Icons")]
+    MediumIcons,
     LargeIcons,
+    ExtraLargeIcons,
 }
 
+/// Smallest and largest icon size reachable with Ctrl+wheel.
+pub const ICON_SIZE_MIN: f32 = 16.0;
+pub const ICON_SIZE_MAX: f32 = 256.0;
+
 impl ListViewMode {
+    /// Menu order, largest first (as in Explorer's View menu).
+    pub const ALL: [ListViewMode; 5] = [
+        ListViewMode::ExtraLargeIcons,
+        ListViewMode::LargeIcons,
+        ListViewMode::MediumIcons,
+        ListViewMode::SmallIcons,
+        ListViewMode::Details,
+    ];
+
     pub fn label(&self) -> &'static str {
         match self {
             ListViewMode::Details => "Details",
-            ListViewMode::List => "List",
-            ListViewMode::Icons => "Icons",
+            ListViewMode::SmallIcons => "Small icons",
+            ListViewMode::MediumIcons => "Medium icons",
             ListViewMode::LargeIcons => "Large icons",
+            ListViewMode::ExtraLargeIcons => "Extra large icons",
         }
+    }
+
+    /// Explorer's keyboard shortcut for this view.
+    pub fn shortcut(&self) -> &'static str {
+        match self {
+            ListViewMode::ExtraLargeIcons => "Ctrl+Shift+1",
+            ListViewMode::LargeIcons => "Ctrl+Shift+2",
+            ListViewMode::MediumIcons => "Ctrl+Shift+3",
+            ListViewMode::SmallIcons => "Ctrl+Shift+4",
+            ListViewMode::Details => "Ctrl+Shift+6",
+        }
+    }
+
+    /// Icon edge length this view snaps to when picked from a menu.
+    pub fn canonical_size(&self) -> f32 {
+        match self {
+            ListViewMode::Details => 16.0,
+            ListViewMode::SmallIcons => 24.0,
+            ListViewMode::MediumIcons => 48.0,
+            ListViewMode::LargeIcons => 96.0,
+            ListViewMode::ExtraLargeIcons => 256.0,
+        }
+    }
+
+    /// View shown for a (possibly in-between) icon size while zooming.
+    pub fn from_size(size: f32) -> ListViewMode {
+        if size < 20.0 {
+            ListViewMode::Details
+        } else if size < 36.0 {
+            ListViewMode::SmallIcons
+        } else if size < 72.0 {
+            ListViewMode::MediumIcons
+        } else if size < 160.0 {
+            ListViewMode::LargeIcons
+        } else {
+            ListViewMode::ExtraLargeIcons
+        }
+    }
+
+    /// Grid views lay tiles out in rows; the others are line based.
+    pub fn is_grid(&self) -> bool {
+        matches!(
+            self,
+            ListViewMode::MediumIcons | ListViewMode::LargeIcons | ListViewMode::ExtraLargeIcons
+        )
     }
 }
 
@@ -146,6 +212,46 @@ impl Density {
     }
 }
 
+/// What double-clicking (or Enter on) a file does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum DoubleClick {
+    /// Show it in the preview pane (images open full-window on a second go).
+    Preview,
+    /// Extract to a temp folder and open with the associated program.
+    Open,
+}
+
+impl DoubleClick {
+    pub fn label(&self) -> &'static str {
+        match self {
+            DoubleClick::Preview => "Preview it",
+            DoubleClick::Open => "Open with the default app",
+        }
+    }
+}
+
+/// How much UI motion to play.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Motion {
+    /// Fades, slides and staggered entrances.
+    Full,
+    /// Fades only, no movement.
+    Reduced,
+    /// Everything snaps instantly.
+    Off,
+}
+
+impl Motion {
+    pub const ALL: &'static [Motion] = &[Motion::Full, Motion::Reduced, Motion::Off];
+    pub fn label(&self) -> &'static str {
+        match self {
+            Motion::Full => "Full",
+            Motion::Reduced => "Reduced",
+            Motion::Off => "Off",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum OverwritePolicy {
     Ask,
@@ -172,6 +278,7 @@ pub enum SubfolderMode {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Columns {
     pub compressed: bool,
     pub original: bool,
@@ -183,6 +290,8 @@ pub struct Columns {
     pub attributes: bool,
     pub comment: bool,
     pub folder_path: bool,
+    /// User-resized column widths, keyed by column label.
+    pub widths: std::collections::BTreeMap<String, f32>,
 }
 
 impl Default for Columns {
@@ -198,6 +307,7 @@ impl Default for Columns {
             attributes: false,
             comment: false,
             folder_path: false,
+            widths: Default::default(),
         }
     }
 }
@@ -211,9 +321,12 @@ pub struct Settings {
     pub font_scale: f32,
     pub density: Density,
     pub use_system_font: bool,
+    pub motion: Motion,
 
     // ---- view ----
     pub list_view: ListViewMode,
+    /// Current icon edge length; Ctrl+wheel changes it continuously.
+    pub icon_size: f32,
     pub show_grid: bool,
     pub full_row_select: bool,
     pub single_click_open: bool,
@@ -222,6 +335,8 @@ pub struct Settings {
     pub show_status_bar: bool,
     pub show_toolbar: ToolbarSize,
     pub show_preview: bool,
+    pub double_click: DoubleClick,
+    pub show_thumbnails: bool,
     pub show_comment: bool,
     pub show_folder_size: bool,
     pub show_start_screen: bool,
@@ -285,8 +400,10 @@ impl Default for Settings {
             font_scale: 1.0,
             density: Density::Comfortable,
             use_system_font: true,
+            motion: Motion::Full,
 
             list_view: ListViewMode::Details,
+            icon_size: 16.0,
             show_grid: false,
             full_row_select: true,
             single_click_open: false,
@@ -295,6 +412,8 @@ impl Default for Settings {
             show_status_bar: true,
             show_toolbar: ToolbarSize::Large,
             show_preview: false,
+            double_click: DoubleClick::Preview,
+            show_thumbnails: true,
             show_comment: false,
             show_folder_size: true,
             show_start_screen: true,
@@ -387,10 +506,26 @@ impl Settings {
 
     pub fn load() -> Settings {
         let path = Self::config_path();
-        match std::fs::read_to_string(&path) {
+        let mut s = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<Settings>(&text).unwrap_or_default(),
             Err(_) => Settings::default(),
+        };
+        s.sync_icon_size();
+        s
+    }
+
+    /// Keep `icon_size` consistent with `list_view` (older files lack it).
+    pub fn sync_icon_size(&mut self) {
+        self.icon_size = self.icon_size.clamp(ICON_SIZE_MIN, ICON_SIZE_MAX);
+        if ListViewMode::from_size(self.icon_size) != self.list_view {
+            self.icon_size = self.list_view.canonical_size();
         }
+    }
+
+    /// Switch view, snapping the icon size to the view's canonical size.
+    pub fn set_view(&mut self, view: ListViewMode) {
+        self.list_view = view;
+        self.icon_size = view.canonical_size();
     }
 
     pub fn save(&self) {
@@ -490,5 +625,25 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.accent, Accent::Emerald);
+    }
+
+    #[test]
+    fn legacy_view_modes_migrate() {
+        let mut v = serde_json::to_value(Settings { accent: Accent::Emerald, ..Settings::default() }).unwrap();
+        v["list_view"] = serde_json::json!("List");
+        v["columns"].as_object_mut().unwrap().remove("widths");
+        let back: Settings = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(back.list_view, ListViewMode::Details);
+        assert_eq!(back.accent, Accent::Emerald);
+        v["list_view"] = serde_json::json!("Icons");
+        let back: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(back.list_view, ListViewMode::MediumIcons);
+    }
+
+    #[test]
+    fn view_size_mapping() {
+        for m in ListViewMode::ALL {
+            assert_eq!(ListViewMode::from_size(m.canonical_size()), m);
+        }
     }
 }

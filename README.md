@@ -1,11 +1,11 @@
 # SuperZip
 
-A native Windows archiver written in Rust — a drop-in alternative to Bandizip with
+A native Windows archiver written in Rust — a drop-in alternative to old superzip with
 the same file-format coverage, the same console-style workflow, and a modern
 light/dark interface.
 
 * **GUI**: `superzip.exe` (egui/eframe, no runtime dependencies, single window)
-* **CLI**: `sz.exe` — command-compatible with Bandizip's `bz.exe`
+* **CLI**: `sz.exe` — command-compatible with old superzip's `bz.exe`
 * **SFX stub**: `superzip-sfx.exe` — used to build self-extracting archives
 
 ![SuperZip, dark theme](docs/img/main-dark.png)
@@ -38,7 +38,7 @@ light/dark interface.
 * **Preview** — text, images, hex, and archive comments, without extracting.
 * **Everything else you expect** — drag & drop, recent files, explorer-style
   folder tree, find, test, sortable columns, 14 file-name code pages, drop-in
-  Bandizip `.lang` files, and AMSI malware scanning before extraction.
+  old superzip `.lang` files, and AMSI malware scanning before extraction.
 
 ## Requirements
 
@@ -61,7 +61,7 @@ associates the supported extensions so the "Open with" menu points at SuperZip.
 
 ## Command line
 
-`sz.exe` accepts the same commands and switches as Bandizip's `bz.exe`:
+`sz.exe` accepts the same commands and switches as old superzip's `bz.exe`:
 
 ```
 sz <command> [<switches>...] <archive> [<files>...] [<path_to_extract>]
@@ -103,7 +103,7 @@ sz t -p:secret photos.zip
 sz rn photos.zip "old/name.jpg" "new/name.jpg"
 ```
 
-## Feature parity with Bandizip
+## Feature parity with old superzip
 
 The full matrix — including the few deliberate gaps — is in
 [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md). Short version:

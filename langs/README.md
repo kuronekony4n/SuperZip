@@ -1,12 +1,12 @@
 # Language files
 
-SuperZip reads the same `.lang` format Bandizip ships, so existing translations
+SuperZip reads the same `.lang` format old superzip ships, so existing translations
 can be dropped in without conversion.
 
-## Using an existing Bandizip translation
+## Using an existing old superzip translation
 
 1. Create a `langs` folder next to `superzip.exe`.
-2. Copy any `*.lang` file from `C:\Program Files\Bandizip\langs` into it.
+2. Copy any `*.lang` file from `C:\Program Files\old superzip\langs` into it.
 3. Restart SuperZip and pick the language in **Options → Settings → Language**.
 
 SuperZip loads the file whose base name matches the selected language; the

@@ -1,11 +1,17 @@
 //! Password manager, password recovery and archive repair dialogs.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText, Vec2};
 
-use super::{dialog, dialog_footer, ghost_button, hline, primary_button, section_label};
-use crate::app::{App, PasswordRequest, RecoverDlg};
+use super::icons::Icon;
+use super::{
+    anim, autofocus, dialog_footer, dialog_footer_split, dialog_with, field, ghost_button, group,
+    hint, lead, notice, password_input, path_input, primary_action, primary_button, text_input,
+    two_columns, DialogHead, Tone,
+};
+use crate::app::{App, PasswordRequest};
 use crate::engine::recover::RecoverOptions;
 
 impl App {
@@ -27,47 +33,51 @@ impl App {
         let editing = d.edit_index.is_some();
 
         if d.needs_master && !d.unlocked {
-            let (closed, _) = dialog(ctx, "passman_master", "Password Manager", &p, 460.0, |ui| {
-                ui.label(
-                    RichText::new(
-                        "Enter the master password to open the password manager. \
-                         Reset deletes every stored password.",
-                    )
-                    .size(12.0)
-                    .color(p.text_muted),
-                );
-                ui.add_space(10.0);
-                section_label(ui, &p, "Master password");
-                ui.add_space(4.0);
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut d.master)
-                        .password(true)
-                        .desired_width(360.0)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
-                if !resp.has_focus() {
-                    resp.request_focus();
-                }
-                if let Some(err) = &d.master_error {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(err).size(11.5).color(p.danger));
-                }
-                dialog_footer(ui, &p, |ui| {
-                    if primary_button(ui, &p, "Unlock").clicked() {
-                        action = Some(1);
+            let mut reset = false;
+            let head = DialogHead::icon(Icon::Lock).subtitle("Locked with a master password");
+            let (closed, _) =
+                dialog_with(ctx, "passman_master", "Password Manager", head, &p, 440.0, |ui| {
+                    field(ui, &p, "Master password", None, |ui| {
+                        let resp = password_input(
+                            ui,
+                            &p,
+                            &mut d.master,
+                            &mut d.show_values,
+                            f32::INFINITY,
+                            "Enter the master password",
+                        );
+                        autofocus(ui, &resp);
+                    });
+                    if let Some(err) = &d.master_error {
+                        notice(ui, &p, Tone::Danger, err);
                     }
-                    ui.add_space(8.0);
-                    if ghost_button(ui, &p, "Reset").clicked() {
-                        action = Some(2);
-                    }
-                    ui.add_space(8.0);
-                    if ghost_button(ui, &p, "Cancel").clicked() {
-                        action = Some(3);
-                    }
+                    hint(ui, &p, "Forgot it? Reset deletes the vault and every stored password.");
+                    dialog_footer_split(
+                        ui,
+                        &p,
+                        |ui| {
+                            if ghost_button(ui, &p, "Reset vault")
+                                .on_hover_text("Delete every stored password and the master password")
+                                .clicked()
+                            {
+                                reset = true;
+                            }
+                        },
+                        |ui| {
+                            if primary_action(ui, &p, "Unlock") {
+                                action = Some(1);
+                            }
+                            if ghost_button(ui, &p, "Cancel").clicked() {
+                                action = Some(3);
+                            }
+                        },
+                    );
                 });
-            });
             if closed {
                 keep = false;
+            }
+            if reset {
+                action = Some(2);
             }
             match action {
                 Some(1) => match crate::passman::Vault::unlock(&d.master) {
@@ -98,161 +108,199 @@ impl App {
             return;
         }
 
-        let (closed, _) = dialog(ctx, "passman", "Password Manager", &p, 620.0, |ui| {
+        let subtitle = match d.entries.len() {
+            0 => "No saved passwords".to_string(),
+            1 => "1 saved password".to_string(),
+            n => format!("{n} saved passwords"),
+        };
+        let head = DialogHead::icon(Icon::Lock).subtitle(&subtitle);
+        let (closed, _) = dialog_with(ctx, "passman", "Password Manager", head, &p, 600.0, |ui| {
             if !d.has_master {
-                ui.label(
-                    RichText::new(
-                        "Passwords are stored unencrypted until a master password is set.",
-                    )
-                    .size(11.5)
-                    .color(p.warning),
+                notice(
+                    ui,
+                    &p,
+                    Tone::Warning,
+                    "Passwords are stored unencrypted until you set a master password.",
                 );
-                ui.add_space(8.0);
             }
-            egui::ScrollArea::vertical()
-                .max_height(260.0)
-                .auto_shrink([false, false])
+            // Toolbar above the list.
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!editing, |ui| {
+                    if ghost_button(ui, &p, "+  Add password").clicked() {
+                        action = Some(12);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    super::check(ui, &mut d.show_values, "Show passwords");
+                });
+            });
+            egui::Frame::new()
+                .fill(if p.dark { p.surface_sunken } else { p.surface_alt })
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     if d.entries.is_empty() {
-                        ui.label(
-                            RichText::new("No passwords stored")
-                                .size(11.5)
-                                .color(p.text_faint),
+                        let (rect, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 96.0),
+                            egui::Sense::hover(),
+                        );
+                        let c = rect.center();
+                        ui.painter().text(
+                            egui::pos2(c.x, c.y - 9.0),
+                            egui::Align2::CENTER_CENTER,
+                            "No saved passwords",
+                            egui::FontId::proportional(13.5),
+                            p.text,
+                        );
+                        ui.painter().text(
+                            egui::pos2(c.x, c.y + 11.0),
+                            egui::Align2::CENTER_CENTER,
+                            "Click \u{201c}Add password\u{201d} to save one.",
+                            egui::FontId::proportional(12.0),
+                            p.text_faint,
                         );
                         return;
                     }
-                    let mut remove: Option<usize> = None;
-                    let mut edit: Option<usize> = None;
-                    for (i, e) in d.entries.iter().enumerate() {
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 30.0),
-                            egui::Sense::hover(),
-                        );
-                        if resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                egui::CornerRadius::same(6),
-                                p.hover,
-                            );
-                        }
-                        ui.painter().text(
-                            egui::Pos2::new(rect.min.x + 8.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            if e.display.is_empty() {
-                                "(no name)"
-                            } else {
-                                &e.display
-                            },
-                            egui::FontId::proportional(12.0),
-                            p.text,
-                        );
-                        let shown = if d.show_values {
-                            e.password.clone()
-                        } else {
-                            "•".repeat(e.password.chars().count().min(16))
-                        };
-                        ui.painter().text(
-                            egui::Pos2::new(rect.max.x - 90.0, rect.center().y),
-                            egui::Align2::RIGHT_CENTER,
-                            shown,
-                            egui::FontId::monospace(11.5),
-                            p.text_muted,
-                        );
-                        let btn_w = 26.0;
-                        let edit_rect = egui::Rect::from_min_size(
-                            egui::Pos2::new(rect.max.x - 70.0, rect.center().y - 10.0),
-                            Vec2::new(btn_w, 20.0),
-                        );
-                        let del_rect = egui::Rect::from_min_size(
-                            egui::Pos2::new(rect.max.x - 38.0, rect.center().y - 10.0),
-                            Vec2::new(btn_w, 20.0),
-                        );
-                        if ui
-                            .interact(edit_rect, egui::Id::new(("pe", i)), egui::Sense::click())
-                            .on_hover_text("Edit")
-                            .clicked()
-                        {
-                            edit = Some(i);
-                        }
-                        if ui
-                            .interact(del_rect, egui::Id::new(("pd", i)), egui::Sense::click())
-                            .on_hover_text("Delete")
-                            .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                        super::icons::paint(
-                            ui,
-                            edit_rect.shrink(5.0),
-                            super::icons::Icon::Edit,
-                            p.text_faint,
-                            p.surface,
-                            1.3,
-                        );
-                        super::icons::paint(
-                            ui,
-                            del_rect.shrink(5.0),
-                            super::icons::Icon::Close,
-                            p.danger,
-                            p.surface,
-                            1.4,
-                        );
-                    }
-                    if let Some(i) = edit {
-                        d.edit_index = Some(i);
-                        d.edit_password = d.entries[i].password.clone();
-                        d.edit_display = d.entries[i].display.clone();
-                    }
-                    if let Some(i) = remove {
-                        d.entries.remove(i);
-                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            let mut remove: Option<usize> = None;
+                            let mut edit: Option<usize> = None;
+                            for (i, e) in d.entries.iter().enumerate() {
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 34.0),
+                                    egui::Sense::hover(),
+                                );
+                                let active = d.edit_index == Some(i);
+                                let t = anim::hover_t(ui.ctx(), resp.id.with("hov"), resp.hovered());
+                                let fill = if active { p.selection } else { anim::with_alpha(p.hover, t) };
+                                ui.painter().rect_filled(rect, egui::CornerRadius::same(7), fill);
+                                let (name, color) = if e.display.is_empty() {
+                                    ("Unnamed", p.text_faint)
+                                } else {
+                                    (e.display.as_str(), p.text)
+                                };
+                                ui.painter().text(
+                                    egui::pos2(rect.min.x + 12.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    super::ellipsize(ui, name, 13.0, rect.width() * 0.42),
+                                    egui::FontId::proportional(13.0),
+                                    color,
+                                );
+                                let shown = if d.show_values {
+                                    e.password.clone()
+                                } else {
+                                    "•".repeat(e.password.chars().count().clamp(6, 12))
+                                };
+                                ui.painter().text(
+                                    egui::pos2(rect.min.x + rect.width() * 0.48, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    super::ellipsize(ui, &shown, 12.5, rect.width() * 0.34),
+                                    egui::FontId::monospace(12.0),
+                                    p.text_muted,
+                                );
+                                // Row actions: fade in on hover, always reachable.
+                                for (k, (icon, tip, danger)) in
+                                    [(Icon::Edit, "Edit", false), (Icon::Close, "Delete", true)]
+                                        .into_iter()
+                                        .enumerate()
+                                {
+                                    let r = egui::Rect::from_center_size(
+                                        egui::pos2(rect.max.x - 20.0 - 30.0 * (1 - k) as f32, rect.center().y),
+                                        Vec2::splat(26.0),
+                                    );
+                                    let br = ui
+                                        .interact(r, egui::Id::new(("pm_act", i, k)), egui::Sense::click())
+                                        .on_hover_text(tip);
+                                    let bt = super::hover_fill(ui, r, br.id.with("hov"), br.hovered(), 6, p.hover);
+                                    let base = anim::lerp_color(p.text_faint, if danger { p.danger } else { p.text }, bt);
+                                    let alpha = 0.55 + 0.45 * t.max(bt);
+                                    super::icons::paint(ui, r.shrink(6.0), icon, anim::with_alpha(base, alpha), p.surface, 1.4);
+                                    if br.clicked() {
+                                        if danger {
+                                            remove = Some(i);
+                                        } else {
+                                            edit = Some(i);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(i) = edit {
+                                d.edit_index = Some(i);
+                                d.edit_password = d.entries[i].password.clone();
+                                d.edit_display = d.entries[i].display.clone();
+                            }
+                            if let Some(i) = remove {
+                                d.entries.remove(i);
+                                if d.edit_index == Some(i) {
+                                    d.edit_index = None;
+                                }
+                            }
+                        });
                 });
-            ui.add_space(8.0);
             if editing {
-                hline(ui, &p);
-                ui.add_space(6.0);
-                section_label(ui, &p, "Password");
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.edit_password)
-                        .password(!d.show_values)
-                        .desired_width(400.0)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
-                section_label(ui, &p, "Display name (optional)");
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.edit_display)
-                        .desired_width(400.0)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
-                ui.horizontal(|ui| {
-                    if primary_button(ui, &p, "Save").clicked() {
-                        action = Some(10);
-                    }
-                    if ghost_button(ui, &p, "Cancel").clicked() {
-                        action = Some(11);
-                    }
+                group(ui, &p, "Edit password", |ui| {
+                    two_columns(
+                        ui,
+                        |ui| {
+                            field(ui, &p, "Password", None, |ui| {
+                                let resp = password_input(
+                                    ui,
+                                    &p,
+                                    &mut d.edit_password,
+                                    &mut d.show_values,
+                                    f32::INFINITY,
+                                    "",
+                                );
+                                autofocus(ui, &resp);
+                            });
+                        },
+                        |ui| {
+                            field(ui, &p, "Display name (optional)", None, |ui| {
+                                text_input(ui, &p, &mut d.edit_display, f32::INFINITY, "e.g. Work archives");
+                            });
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primary_action(ui, &p, "Save") {
+                                action = Some(10);
+                            }
+                            if ghost_button(ui, &p, "Cancel").clicked() {
+                                action = Some(11);
+                            }
+                        });
+                    });
                 });
-            } else {
-                ui.horizontal(|ui| {
-                    if ghost_button(ui, &p, "Add").clicked() {
-                        action = Some(12);
-                    }
-                    ui.add_space(6.0);
-                    if ghost_button(ui, &p, "Set master password…").clicked() {
+            }
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
+                    let label = if d.has_master { "Change master password…" } else { "Set master password…" };
+                    if ghost_button(ui, &p, label).clicked() {
                         action = Some(13);
                     }
                     if d.has_master && ghost_button(ui, &p, "Remove master password").clicked() {
                         action = Some(14);
                     }
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut d.show_values, "Show passwords");
-                });
-            }
-            dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Close").clicked() {
-                    keep = false;
-                }
-            });
+                },
+                |ui| {
+                    // While editing, Enter belongs to the edit form's Save.
+                    let close = if editing {
+                        primary_button(ui, &p, "Done").clicked()
+                    } else {
+                        primary_action(ui, &p, "Done")
+                    };
+                    if close {
+                        keep = false;
+                    }
+                },
+            );
         });
 
         if closed {
@@ -269,7 +317,15 @@ impl App {
                 d.edit_index = None;
                 self.save_passman();
             }
-            Some(11) => d.edit_index = None,
+            Some(11) => {
+                // Cancelling a brand-new, still empty entry removes it again.
+                if let Some(i) = d.edit_index {
+                    if i < d.entries.len() && d.entries[i].password.is_empty() && d.entries[i].display.is_empty() {
+                        d.entries.remove(i);
+                    }
+                }
+                d.edit_index = None;
+            }
             Some(12) => {
                 d.edit_index = Some(d.entries.len());
                 d.entries.push(crate::passman::PasswordEntry {
@@ -332,140 +388,133 @@ impl App {
             }
         }
 
-        let (closed, _) = dialog(ctx, "recover", "Password Recovery", &p, 560.0, |ui| {
-            match &info {
-                Some(i) => {
-                    ui.label(
-                        RichText::new(i.path.to_string_lossy().to_string())
-                            .size(11.5)
-                            .color(p.text_muted),
-                    );
-                }
-                None => {
-                    ui.label(
-                        RichText::new("Open an encrypted archive before starting the recovery.")
-                            .size(11.5)
-                            .color(p.warning),
-                    );
+        let keyspace: u64 = {
+            let mut set = std::collections::HashSet::new();
+            if d.digits {
+                for c in b'0'..=b'9' {
+                    set.insert(c);
                 }
             }
-            ui.add_space(10.0);
-            section_label(ui, &p, "Character types");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut d.digits, "Digit (0-9)");
-                ui.checkbox(&mut d.lower, "Lowercase (a-z)");
-                ui.checkbox(&mut d.upper, "Uppercase (A-Z)");
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut d.symbols, "Special characters");
-                ui.checkbox(&mut d.space, "Space");
-            });
-            ui.add_space(8.0);
-            section_label(ui, &p, "Length");
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut d.min_len, 1..=8).text("min"));
-                ui.add(egui::Slider::new(&mut d.max_len, 1..=8).text("max"));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Prefix");
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.prefix)
-                        .desired_width(220.0)
-                        .hint_text("e.g. http://"),
+            if d.lower {
+                for c in b'a'..=b'z' {
+                    set.insert(c);
+                }
+            }
+            if d.upper {
+                for c in b'A'..=b'Z' {
+                    set.insert(c);
+                }
+            }
+            if d.symbols {
+                for c in b"!@#$%^&*()-_=+[]{};:,.<>?/".iter() {
+                    set.insert(*c);
+                }
+            }
+            if d.space {
+                set.insert(b' ');
+            }
+            (0..=d.max_len)
+                .filter(|l| *l >= d.min_len)
+                .map(|l| (set.len() as u64).saturating_pow(l as u32))
+                .sum()
+        };
+
+        let subtitle = info
+            .as_ref()
+            .and_then(|i| i.path.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "No archive open".into());
+        let head = DialogHead::icon(Icon::Lock).subtitle(&subtitle);
+        let (closed, _) = dialog_with(ctx, "recover", "Password Recovery", head, &p, 560.0, |ui| {
+            if info.is_none() {
+                notice(ui, &p, Tone::Warning, "Open an encrypted archive before starting the recovery.");
+            }
+            ui.add_enabled_ui(!d.running, |ui| {
+                group(ui, &p, "Characters to try", |ui| {
+                    two_columns(
+                        ui,
+                        |ui| {
+                            super::check(ui, &mut d.digits, "Digits (0–9)");
+                            super::check(ui, &mut d.lower, "Lowercase (a–z)");
+                            super::check(ui, &mut d.upper, "Uppercase (A–Z)");
+                        },
+                        |ui| {
+                            super::check(ui, &mut d.symbols, "Symbols (!@#$…)");
+                            super::check(ui, &mut d.space, "Space");
+                        },
+                    );
+                });
+                two_columns(
+                    ui,
+                    |ui| {
+                        field(ui, &p, "Password length", None, |ui| {
+                            super::slider(ui, &p, &mut d.min_len, 1..=8, 1.0, f32::INFINITY, 64.0, |n| {
+                                format!("min {n:.0}")
+                            });
+                            super::slider(ui, &p, &mut d.max_len, 1..=8, 1.0, f32::INFINITY, 64.0, |n| {
+                                format!("max {n:.0}")
+                            });
+                        });
+                    },
+                    |ui| {
+                        field(ui, &p, "Known prefix", Some("Characters the password starts with."), |ui| {
+                            text_input(ui, &p, &mut d.prefix, f32::INFINITY, "e.g. http://");
+                        });
+                    },
                 );
             });
-            ui.add_space(8.0);
-            let keyspace: u64 = {
-                let mut set = std::collections::HashSet::new();
-                if d.digits {
-                    for c in b'0'..=b'9' {
-                        set.insert(c);
-                    }
-                }
-                if d.lower {
-                    for c in b'a'..=b'z' {
-                        set.insert(c);
-                    }
-                }
-                if d.upper {
-                    for c in b'A'..=b'Z' {
-                        set.insert(c);
-                    }
-                }
-                if d.symbols {
-                    for c in b"!@#$%^&*()-_=+[]{};:,.<>?/".iter() {
-                        set.insert(*c);
-                    }
-                }
-                if d.space {
-                    set.insert(b' ');
-                }
-                (0..=d.max_len)
-                    .filter(|l| *l >= d.min_len)
-                    .map(|l| (set.len() as u64).saturating_pow(l as u32))
-                    .sum()
-            };
-            ui.label(
-                RichText::new(format!("Keyspace: {} candidates", keyspace))
-                    .size(11.0)
-                    .color(p.text_faint),
-            );
             if let Some(found) = &d.found {
-                ui.add_space(10.0);
                 egui::Frame::new()
-                    .fill(p.accent_soft)
+                    .fill(anim::with_alpha(p.success, if p.dark { 0.13 } else { 0.08 }))
+                    .stroke(egui::Stroke::new(1.0_f32, anim::with_alpha(p.success, 0.4)))
                     .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(10))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Recovered password:").size(11.5).color(p.text),
-                            );
-                            ui.label(
-                                RichText::new(found)
-                                    .size(14.0)
-                                    .strong()
-                                    .monospace()
-                                    .color(p.accent),
-                            );
+                            ui.label(RichText::new("Password found:").size(12.5).color(p.text));
+                            ui.label(RichText::new(found).size(15.0).strong().monospace().color(p.text));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ghost_button(ui, &p, "Copy").clicked() {
+                                    copy = true;
+                                }
+                            });
                         });
                     });
             }
             if d.running {
-                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(
-                        RichText::new("Recovering the password…").size(11.5).color(p.text_muted),
-                    );
+                    ui.label(RichText::new("Trying passwords…").size(12.5).color(p.text_muted));
                 });
             }
-            dialog_footer(ui, &p, |ui| {
-                if d.found.is_some() && ghost_button(ui, &p, "Copy").clicked() {
-                    copy = true;
-                }
-                if !d.running {
-                    if ui
-                        .add_enabled(
-                            info.is_some() && keyspace > 0,
-                            egui::Button::new(RichText::new("START").strong()),
-                        )
-                        .clicked()
-                    {
-                        start = true;
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
+                    ui.label(
+                        RichText::new(format!("{} candidates", group_digits(keyspace)))
+                            .size(12.0)
+                            .color(p.text_faint),
+                    );
+                },
+                |ui| {
+                    if !d.running {
+                        ui.add_enabled_ui(info.is_some() && keyspace > 0, |ui| {
+                            if primary_action(ui, &p, "Start") {
+                                start = true;
+                            }
+                        });
+                    } else if super::danger_button(ui, &p, "Stop").clicked() {
+                        if let Some(job) = &self.job {
+                            job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
                     }
-                } else if super::danger_button(ui, &p, "Cancel").clicked() {
-                    if let Some(job) = &self.job {
-                        job.cancel
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                    if ghost_button(ui, &p, "Close").clicked() {
+                        keep = false;
                     }
-                }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Close").clicked() {
-                    keep = false;
-                }
-            });
+                },
+            );
         });
 
         if closed {
@@ -514,9 +563,10 @@ impl App {
                     if let Ok(mut g) = slot.lock() {
                         *g = found.clone();
                     }
-                    let mut stats = crate::engine::Stats::default();
-                    stats.files = if found.is_some() { 1 } else { 0 };
-                    Ok(stats)
+                    Ok(crate::engine::Stats {
+                        files: usize::from(found.is_some()),
+                        ..Default::default()
+                    })
                 });
             }
         }
@@ -538,46 +588,40 @@ impl App {
         let mut start = false;
         let mut browse = false;
 
-        let (closed, _) = dialog(ctx, "repair", "Repair Archive", &p, 560.0, |ui| {
-            ui.label(
-                RichText::new(
-                    "Rebuilds the ZIP central directory from the local file headers. \
-                     Useful when the archive opens with errors or looks empty.",
-                )
-                .size(11.5)
-                .color(p.text_muted),
+        let head = DialogHead::icon(Icon::Test).subtitle("Rebuild a damaged ZIP file's index");
+        let (closed, _) = dialog_with(ctx, "repair", "Repair Archive", head, &p, 540.0, |ui| {
+            lead(
+                ui,
+                &p,
+                "Rebuilds the central directory from the local file headers. \
+                 Use it when a ZIP opens with errors or looks empty. The original is not changed.",
             );
-            ui.add_space(10.0);
-            section_label(ui, &p, "File to repair");
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.src)
-                        .desired_width(400.0)
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
-                if ghost_button(ui, &p, "Browse…").clicked() {
-                    browse = true;
-                }
+            ui.add_space(2.0);
+            field(ui, &p, "Damaged archive", None, |ui| {
+                browse = path_input(ui, &p, &mut d.src, "Select a .zip file");
             });
-            ui.add_space(8.0);
-            section_label(ui, &p, "Repaired file");
-            ui.add(
-                egui::TextEdit::singleline(&mut d.dest)
-                    .hint_text("Leave empty for <name>_repaired.zip")
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 5)),
-            );
+            field(ui, &p, "Save the repaired copy as", Some("Leave empty to save it as <name>_repaired.zip next to the original."), |ui| {
+                text_input(ui, &p, &mut d.dest, f32::INFINITY, "");
+            });
             if let Some(res) = &d.result {
-                ui.add_space(10.0);
-                ui.label(RichText::new(res).size(12.0).color(p.success));
+                let tone = if d.running {
+                    Tone::Accent
+                } else if res.starts_with("Select") || res.to_lowercase().contains("fail") || res.to_lowercase().contains("error") {
+                    Tone::Warning
+                } else {
+                    Tone::Success
+                };
+                notice(ui, &p, tone, res);
             }
             dialog_footer(ui, &p, |ui| {
                 if d.running {
+                    ui.add_enabled_ui(false, |ui| {
+                        primary_button(ui, &p, "Repairing…");
+                    });
                     ui.spinner();
-                } else if primary_button(ui, &p, "Start Repair").clicked() {
+                } else if primary_action(ui, &p, "Repair") {
                     start = true;
                 }
-                ui.add_space(8.0);
                 if ghost_button(ui, &p, "Close").clicked() {
                     keep = false;
                 }
@@ -624,7 +668,15 @@ impl App {
     }
 }
 
-use std::path::PathBuf;
-
-#[allow(dead_code)]
-fn unused(_d: RecoverDlg) {}
+/// 1234567 → "1,234,567".
+fn group_digits(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}

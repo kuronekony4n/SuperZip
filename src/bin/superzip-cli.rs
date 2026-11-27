@@ -1,6 +1,6 @@
 //! `sz` — the SuperZip command line archiver.
 //!
-//! Command layout and switches follow Bandizip's `bz.exe` so existing scripts
+//! Command layout and switches follow old superzip's `bz.exe` so existing scripts
 //! keep working.
 
 use std::collections::HashSet;

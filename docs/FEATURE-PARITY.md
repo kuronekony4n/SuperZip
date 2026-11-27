@@ -1,6 +1,6 @@
-# Feature parity with Bandizip 7.23 (build 47832)
+# Feature parity with old superzip 7.23 (build 47832)
 
-This matrix was built by inventorying the shipped Bandizip installation, then
+This matrix was built by inventorying the shipped old superzip installation, then
 implementing each item against that inventory. The evidence trail — which files
 and strings established each row — is in [EVIDENCE.md](EVIDENCE.md).
 
@@ -8,7 +8,7 @@ Legend: ✅ implemented · ⚠️ partial or different mechanism · ❌ not impl
 
 ## Archive formats
 
-| Format | Bandizip | SuperZip | Notes |
+| Format | old superzip | SuperZip | Notes |
 | --- | --- | --- | --- |
 | ZIP | ✅ | ✅ | read, create, edit, AES, ZipCrypto, 64-bit, comments |
 | ZIPX | ✅ | ✅ | AES-256 with LZMA/BZip2/Deflate64/Zstd members |
@@ -26,7 +26,7 @@ Legend: ✅ implemented · ⚠️ partial or different mechanism · ❌ not impl
 
 ## Compression and encryption
 
-| Feature | Bandizip | SuperZip | Notes |
+| Feature | old superzip | SuperZip | Notes |
 | --- | --- | --- | --- |
 | Compression levels 0–9 | ✅ | ✅ | Store → maximum, per format |
 | LZMA / LZMA2 | ✅ | ✅ | 7z and ZIPX |
@@ -44,7 +44,7 @@ Legend: ✅ implemented · ⚠️ partial or different mechanism · ❌ not impl
 
 ## Archive operations
 
-| Operation | Bandizip | SuperZip | Notes |
+| Operation | old superzip | SuperZip | Notes |
 | --- | --- | --- | --- |
 | Create / add / extract / list / test | ✅ | ✅ | |
 | Delete entries | ✅ | ✅ | ZIP in place; other formats rebuild |
@@ -62,7 +62,7 @@ Legend: ✅ implemented · ⚠️ partial or different mechanism · ❌ not impl
 
 ## Console tool (`bz.exe` ↔ `sz.exe`)
 
-| Command / switch | Bandizip | SuperZip |
+| Command / switch | old superzip | SuperZip |
 | --- | --- | --- |
 | `a`, `x`, `t`, `d`, `c`, `e`, `l`, `v`, `rn` | ✅ | ✅ |
 | `-l:<0..9>` | ✅ | ✅ |
@@ -80,10 +80,10 @@ Legend: ✅ implemented · ⚠️ partial or different mechanism · ❌ not impl
 
 ## Interface
 
-| Element | Bandizip | SuperZip |
+| Element | old superzip | SuperZip |
 | --- | --- | --- |
 | Explorer-style folder tree | ✅ | ✅ |
-| Details / list / icons / large icons | ✅ | ✅ |
+| Details / small / medium / large / extra large icons (Ctrl+wheel zoom) | ✅ | ✅ |
 | Sortable, configurable columns | ✅ | ✅ |
 | Light and dark themes | ✅ (7.23) | ✅, plus "follow Windows" |
 | Accent colours | ❌ | ✅ 8 accents |

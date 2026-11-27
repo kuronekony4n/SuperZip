@@ -248,7 +248,19 @@ pub struct App {
 
     pub job: Option<Arc<Progress>>,
     pub job_kind: JobKind,
-    pub toast: Option<Toast>,
+    pub toasts: Vec<Toast>,
+    pub toast_seq: u64,
+    /// Palette we are crossfading towards (and from where).
+    pub palette_target: Palette,
+    pub theme_from: Option<(Palette, Instant)>,
+    /// Archive being opened on a background thread.
+    pub pending_open: Option<PendingOpen>,
+    /// Bumped whenever the listed folder changes, to replay the row entrance.
+    pub list_epoch: u64,
+    /// Files are being dragged over the window.
+    pub drag_hover: bool,
+    /// Last finished job, shown briefly as a completion state.
+    pub job_finish: Option<JobFinish>,
     pub dialogs: Dialogs,
     pub settings_tab: usize,
 
@@ -258,6 +270,31 @@ pub struct App {
     pub codepage: String,
 
     pub preview: Option<Preview>,
+    /// Background reader for previews and thumbnails.
+    pub loader: crate::preview::Loader,
+    pub thumbs: HashMap<String, Thumb>,
+    /// Explorer file-type icons, loaded in the background.
+    pub shell_icons: crate::shellicon::ShellIcons,
+    pub audio: crate::audio::AudioPlayer,
+    /// Full-window image viewer, open over the main window.
+    pub lightbox: Option<Lightbox>,
+    pub text_wrap: bool,
+    /// Keyboard cursor in the file list (row key, like the selection).
+    pub cursor_key: Option<String>,
+    /// Row the list should scroll into view on the next frame.
+    pub scroll_to_key: Option<String>,
+    /// Last frame's list viewport: (scroll offset, height, page rows, grid columns).
+    pub list_viewport: (f32, f32, usize, usize),
+    /// Geometry of the file list as laid out last frame (hit-testing for
+    /// zoom anchoring and marquee selection).
+    pub list_layout: ListLayout,
+    /// Row kept under the pointer while a Ctrl+wheel zoom animates:
+    /// (row index, pointer y relative to the list's top edge).
+    pub zoom_anchor: Option<(usize, f32)>,
+    pub history_back: Vec<String>,
+    pub history_forward: Vec<String>,
+    /// Type-ahead buffer for jumping to a file by typing its name.
+    pub typeahead: (String, Instant),
     pub pending_drop: Vec<PathBuf>,
     pub status_text: String,
     pub title_cache: String,
@@ -284,9 +321,22 @@ pub enum JobKind {
 }
 
 pub struct Toast {
+    pub id: u64,
     pub text: String,
     pub error: bool,
+    pub born: Instant,
     pub until: Instant,
+}
+
+pub struct PendingOpen {
+    pub path: PathBuf,
+    pub rx: crossbeam_channel::Receiver<Result<ArchiveInfo, SzError>>,
+    pub started: Instant,
+}
+
+pub struct JobFinish {
+    pub title: String,
+    pub at: Instant,
 }
 
 pub struct Confirm {
@@ -306,26 +356,141 @@ pub enum ConfirmAction {
 
 pub struct Preview {
     pub name: String,
-    pub texture: Option<egui::TextureHandle>,
-    pub size: [usize; 2],
-    pub error: Option<String>,
+    pub kind: crate::preview::Kind,
+    pub state: PreviewState,
+}
+
+pub enum PreviewState {
+    Folder,
+    Loading,
+    Image {
+        texture: egui::TextureHandle,
+        size: [usize; 2],
+    },
+    Text {
+        text: String,
+        /// Byte offset where each line starts (for virtualised rendering).
+        starts: Vec<usize>,
+        /// Longest line in characters (sets the horizontal scroll width).
+        max_len: usize,
+        lines: usize,
+        encoding: &'static str,
+        truncated: bool,
+    },
+    Hex {
+        bytes: Vec<u8>,
+        total: u64,
+    },
+    Audio,
+    /// Video, documents, nested archives: no in-app rendering, just actions.
+    External,
+    TooLarge,
+    Error(String),
+}
+
+pub enum Thumb {
+    /// Requested at this time; re-requested if it never arrives.
+    Pending(Instant),
+    Ready {
+        texture: egui::TextureHandle,
+        size: [usize; 2],
+    },
+    Failed,
+}
+
+/// Last frame's file-list geometry, in screen coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct ListLayout {
+    /// Visible list area (inside the scroll area).
+    pub rect: egui::Rect,
+    /// Scroll offset.
+    pub offset: f32,
+    /// Distance between the tops of consecutive lines.
+    pub pitch: f32,
+    /// Items per line (1 in Details).
+    pub per_row: usize,
+    /// Left inset of the first cell and width of one cell (grid views).
+    pub inset: f32,
+    pub cell_w: f32,
+    pub total: usize,
+}
+
+impl Default for ListLayout {
+    fn default() -> Self {
+        Self { rect: egui::Rect::NOTHING, offset: 0.0, pitch: 0.0, per_row: 1, inset: 0.0, cell_w: 0.0, total: 0 }
+    }
+}
+
+impl ListLayout {
+    /// Row index of the item under `pos`, if any.
+    pub fn index_at(&self, pos: egui::Pos2) -> Option<usize> {
+        if self.pitch <= 0.0 || self.total == 0 || !self.rect.contains(pos) {
+            return None;
+        }
+        let line = ((pos.y - self.rect.min.y + self.offset) / self.pitch).floor().max(0.0) as usize;
+        let col = if self.per_row > 1 {
+            let c = ((pos.x - self.rect.min.x - self.inset) / self.cell_w.max(1.0)).floor();
+            if c < 0.0 || c as usize >= self.per_row {
+                return None;
+            }
+            c as usize
+        } else {
+            0
+        };
+        let i = line * self.per_row.max(1) + col;
+        (i < self.total).then_some(i)
+    }
+
+    /// Screen rect of item `i` (for marquee hit-testing).
+    pub fn item_rect(&self, i: usize) -> egui::Rect {
+        let per = self.per_row.max(1);
+        let line = (i / per) as f32;
+        let col = (i % per) as f32;
+        let top = self.rect.min.y - self.offset + line * self.pitch;
+        if per > 1 {
+            let left = self.rect.min.x + self.inset + col * self.cell_w;
+            egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(self.cell_w, self.pitch))
+        } else {
+            egui::Rect::from_min_size(egui::pos2(self.rect.min.x, top), egui::vec2(self.rect.width(), self.pitch))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Lightbox {
+    /// 0 = fit to window, otherwise screen pixels per image pixel.
+    pub zoom: f32,
+    pub pan: egui::Vec2,
+}
+
+impl Default for Lightbox {
+    fn default() -> Self {
+        Self {
+            zoom: 0.0,
+            pan: egui::Vec2::ZERO,
+        }
+    }
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
+        crate::dragout::sweep(&settings.temp_path(), crate::dragout::KEEP_FOR);
         theme::install_fonts(&cc.egui_ctx, &settings);
         let dark = match settings.theme_mode {
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
             ThemeMode::System => !crate::platform::system_prefers_light(),
         };
+        crate::ui::anim::set_motion(settings.motion);
         let palette = theme::palette(dark, settings.accent);
         theme::apply(&cc.egui_ctx, &settings, dark);
         crate::platform::apply_title_bar(dark, Some(palette.surface_rgb()));
         let mut app = Self {
             sort: settings.sort_spec(),
             codepage: settings.default_codepage.clone(),
+            palette_target: palette.clone(),
+            theme_from: None,
             palette,
             dark,
             settings,
@@ -341,13 +506,32 @@ impl App {
             rows_signature: String::new(),
             job: None,
             job_kind: JobKind::None,
-            toast: None,
+            toasts: Vec::new(),
+            toast_seq: 0,
+            pending_open: None,
+            list_epoch: 0,
+            drag_hover: false,
+            job_finish: None,
             dialogs: Dialogs::default(),
             settings_tab: 0,
             filter: String::new(),
             find: FindState::default(),
             comment_text: String::new(),
             preview: None,
+            loader: crate::preview::Loader::new(&cc.egui_ctx),
+            thumbs: HashMap::new(),
+            shell_icons: crate::shellicon::ShellIcons::new(),
+            audio: crate::audio::AudioPlayer::default(),
+            lightbox: None,
+            text_wrap: false,
+            cursor_key: None,
+            scroll_to_key: None,
+            list_viewport: (0.0, 0.0, 10, 1),
+            list_layout: ListLayout::default(),
+            zoom_anchor: None,
+            history_back: Vec::new(),
+            history_forward: Vec::new(),
+            typeahead: (String::new(), Instant::now()),
             pending_drop: Vec::new(),
             status_text: String::new(),
             title_cache: String::new(),
@@ -382,37 +566,14 @@ impl App {
                 break;
             }
             if p.exists() {
-                app.open_archive(p);
+                app.open_archive_now(p);
                 break;
             }
         }
         // Development helper: open a dialog immediately (used for screenshots).
+        // See `App::debug_open_dialog` in src/ui/dialogs.rs for the names.
         if let Ok(which) = std::env::var("SUPERZIP_OPEN_DIALOG") {
-            match which.as_str() {
-                "extract" => app.open_extract_dialog(false),
-                "create" => {
-                    if app.dialogs.create.is_none() {
-                        // Avoid the native picker in automated runs.
-                        if let Some(info) = app.archive.as_ref() {
-                            if let Some(parent) = info.path.parent() {
-                                app.open_create_dialog(vec![parent.to_path_buf()]);
-                            }
-                        }
-                    }
-                }
-                "settings" => app.dialogs.settings = true,
-                "passman" => app.open_passman(),
-                "about" => app.dialogs.about = true,
-                "find" => {
-                    app.dialogs.find = true;
-                    app.find.active = true;
-                }
-                "comment" => app.open_comment_dialog(),
-                "sfx" => app.open_sfx_dialog(),
-                "recover" => app.open_recover_dialog(),
-                "repair" => app.open_repair_dialog(),
-                _ => {}
-            }
+            app.debug_open_dialog(&which);
         }
         app
     }
@@ -447,6 +608,14 @@ impl App {
         }
         let outcome = progress.take_result();
         let kind = self.job_kind;
+        if let Some(Ok(_)) = &outcome {
+            if kind != JobKind::Recover {
+                self.job_finish = Some(JobFinish {
+                    title: progress.title.lock().map(|g| g.clone()).unwrap_or_default(),
+                    at: Instant::now(),
+                });
+            }
+        }
         self.job = None;
         self.job_kind = JobKind::None;
         match outcome {
@@ -523,30 +692,90 @@ impl App {
     }
 
     pub fn toast(&mut self, msg: &str, error: bool) {
-        self.toast = Some(Toast {
+        // Re-posting the same message just refreshes its timer.
+        let until = Instant::now() + Duration::from_secs(if error { 8 } else { 5 });
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == msg && t.error == error) {
+            t.until = until;
+            return;
+        }
+        self.toast_seq += 1;
+        self.toasts.push(Toast {
+            id: self.toast_seq,
             text: msg.to_string(),
             error,
-            until: Instant::now() + Duration::from_secs(if error { 8 } else { 5 }),
+            born: Instant::now(),
+            until,
         });
+        while self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
     }
 
     // -------------------------------------------------------------------
     // Opening / closing
     // -------------------------------------------------------------------
 
+    fn open_ctx(&self, path: &Path) -> ReadCtx {
+        ReadCtx {
+            password: self.archive_password_for(path),
+            encoding: crate::engine::text::encoding_for(&self.codepage),
+            auto_detect: self.settings.auto_detect_codepage,
+            ignore_crc: false,
+        }
+    }
+
+    /// Open an archive and block until it is loaded. Used at startup, so the
+    /// first frame already shows the archive instead of the start screen.
+    pub fn open_archive_now(&mut self, path: PathBuf) {
+        let ctx = self.open_ctx(&path);
+        let result = engine::open(&path, &ctx);
+        self.finish_open(path, result);
+    }
+
     pub fn open_archive(&mut self, path: PathBuf) {
         if self.busy() {
             self.toast("Please wait for the current operation", true);
             return;
         }
-        let password = self.archive_password_for(&path);
-        let ctx = ReadCtx {
-            password,
-            encoding: crate::engine::text::encoding_for(&self.codepage),
-            auto_detect: self.settings.auto_detect_codepage,
-            ignore_crc: false,
+        let ctx = self.open_ctx(&path);
+        // Read the index off the UI thread so large archives show a
+        // skeleton list instead of freezing the window.
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let worker_path = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(engine::open(&worker_path, &ctx));
+        });
+        self.pending_open = Some(PendingOpen {
+            path,
+            rx,
+            started: Instant::now(),
+        });
+    }
+
+    /// Pick up the result of a background open, if it has arrived.
+    fn poll_open(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.pending_open else {
+            return;
         };
-        match engine::open(&path, &ctx) {
+        let result = match pending.rx.try_recv() {
+            Ok(r) => r,
+            Err(crossbeam_channel::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                self.pending_open = None;
+                self.toast("Cannot open the archive", true);
+                return;
+            }
+        };
+        if let Some(pending) = self.pending_open.take() {
+            self.finish_open(pending.path, result);
+        }
+    }
+
+    fn finish_open(&mut self, path: PathBuf, result: Result<ArchiveInfo, SzError>) {
+        match result {
             Ok(info) => {
                 if std::env::var("SUPERZIP_DEBUG_ARGS").is_ok() {
                     let _ = std::fs::write(
@@ -564,8 +793,12 @@ impl App {
                 self.filter.clear();
                 self.find = FindState::default();
                 self.preview = None;
+                self.history_back.clear();
+                self.history_forward.clear();
+                self.cursor_key = None;
                 self.comment_text = String::new();
                 self.refresh_tree();
+                self.list_epoch += 1;
                 self.status_text.clear();
                 self.settings.last_extract_dir = path
                     .parent()
@@ -613,6 +846,13 @@ impl App {
         self.filter.clear();
         self.find = FindState::default();
         self.title_cache = crate::APP_NAME.to_string();
+        self.history_back.clear();
+        self.history_forward.clear();
+        self.cursor_key = None;
+        self.lightbox = None;
+        self.audio.stop();
+        self.loader.reset();
+        self.thumbs.clear();
     }
 
     pub fn reload_after_change(&mut self) {
@@ -643,6 +883,14 @@ impl App {
 
     pub fn refresh_tree(&mut self) {
         self.rows_signature.clear();
+        // Archive contents changed: cached thumbnails and queued reads are stale.
+        self.loader.reset();
+        self.thumbs.clear();
+        if let Some(p) = &self.preview {
+            if !matches!(p.state, PreviewState::Folder) {
+                self.preview = None;
+            }
+        }
         if let Some(info) = &self.archive {
             self.tree = Some(Tree::build(&info.entries, info.solid));
             if self.settings.auto_expand_tree {
@@ -672,9 +920,21 @@ impl App {
     // -------------------------------------------------------------------
 
     pub fn navigate(&mut self, dir: String) {
+        if dir != self.cwd {
+            self.history_back.push(self.cwd.clone());
+            self.history_forward.clear();
+        }
+        self.set_cwd(dir);
+    }
+
+    fn set_cwd(&mut self, dir: String) {
+        if dir != self.cwd {
+            self.list_epoch += 1;
+        }
         self.cwd = dir;
         self.selection.clear();
         self.preview = None;
+        self.cursor_key = None;
         self.rows_signature.clear();
     }
 
@@ -686,7 +946,34 @@ impl App {
             Some(p) => self.cwd[..p].to_string(),
             None => String::new(),
         };
+        let left = self.cwd.clone();
         self.navigate(parent);
+        // Land on the folder we just came out of, like Explorer does.
+        self.focus_key(format!("{left}/"));
+    }
+
+    /// Go back (or forward) in the folder history.
+    pub fn history_step(&mut self, back: bool) {
+        let (from, to) = if back {
+            (&mut self.history_back, &mut self.history_forward)
+        } else {
+            (&mut self.history_forward, &mut self.history_back)
+        };
+        let Some(dir) = from.pop() else { return };
+        to.push(self.cwd.clone());
+        let left = self.cwd.clone();
+        self.set_cwd(dir);
+        if back {
+            self.focus_key(format!("{left}/"));
+        }
+    }
+
+    /// Select a single row by key, move the cursor there and scroll to it.
+    pub fn focus_key(&mut self, key: String) {
+        self.selection.clear();
+        self.selection.insert(key.clone());
+        self.cursor_key = Some(key.clone());
+        self.scroll_to_key = Some(key);
     }
 
     pub fn breadcrumbs(&self) -> Vec<(String, String)> {
@@ -837,6 +1124,26 @@ impl App {
                 .map(|e| e.name.clone()),
             ListRow::Up => None,
         }
+    }
+
+    /// `(key, display name, is_dir)` for every listed row, built in one pass.
+    pub fn row_table(&self) -> Vec<(Option<String>, String, bool)> {
+        let by_index: HashMap<usize, &Entry> = self
+            .archive
+            .as_ref()
+            .map(|a| a.entries.iter().map(|e| (e.index, e)).collect())
+            .unwrap_or_default();
+        self.rows
+            .iter()
+            .map(|row| match row {
+                ListRow::Dir { path, name, .. } => (Some(format!("{path}/")), name.clone(), true),
+                ListRow::File(i) => match by_index.get(i) {
+                    Some(e) => (Some(e.name.clone()), e.base_name().to_string(), e.is_dir),
+                    None => (None, String::new(), false),
+                },
+                ListRow::Up => (None, "..".into(), true),
+            })
+            .collect()
     }
 
     pub fn selected_entries(&self) -> Vec<Entry> {
@@ -1486,12 +1793,27 @@ impl App {
     pub fn apply_settings(&mut self, ctx: &egui::Context) {
         self.sort = self.settings.sort_spec();
         self.dark = match self.settings.theme_mode {
-            ThemeMode::System => !crate::platform::system_prefers_light(),
+            ThemeMode::System => match ctx.system_theme() {
+                Some(t) => t == egui::Theme::Dark,
+                None => !crate::platform::system_prefers_light(),
+            },
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
         };
-        self.palette = theme::palette(self.dark, self.settings.accent);
-        theme::apply(ctx, &self.settings, self.dark);
+        crate::ui::anim::set_motion(self.settings.motion);
+        let target = theme::palette(self.dark, self.settings.accent);
+        let changed = !target.same_as(&self.palette_target);
+        if crate::ui::anim::enabled() && changed {
+            // Crossfade from whatever is on screen right now.
+            self.theme_from = Some((self.palette.clone(), Instant::now()));
+            ctx.request_repaint();
+        } else if !crate::ui::anim::enabled() || self.theme_from.is_none() {
+            // No transition in flight (or motion is off): snap to the target.
+            self.theme_from = None;
+            self.palette = target.clone();
+        }
+        self.palette_target = target;
+        theme::apply_palette(ctx, &self.settings, &self.palette);
         crate::platform::apply_title_bar(self.dark, Some(self.palette.surface_rgb()));
         self.compute_rows();
         self.maybe_save();
@@ -1511,90 +1833,229 @@ impl App {
     // Preview
     // -------------------------------------------------------------------
 
-    pub fn update_preview(&mut self, ctx: &egui::Context) {
-        if !self.settings.show_preview {
-            self.preview = None;
+    pub fn update_preview(&mut self, _ctx: &egui::Context) {
+        use crate::preview::{classify, Kind, PREVIEW_MAX_BYTES};
+        if !self.settings.show_preview && self.lightbox.is_none() {
+            if self.preview.take().is_some() {
+                self.audio.stop();
+            }
             return;
         }
         let Some(name) = self.single_selection() else {
-            self.preview = None;
+            if self.preview.take().is_some() {
+                self.audio.stop();
+            }
             return;
         };
         if self.preview.as_ref().map(|p| p.name == name).unwrap_or(false) {
             return;
         }
-        let Some(info) = &self.archive else { return };
-        let Some(entry) = info.find(&name) else { return };
-        if entry.is_dir {
-            self.preview = Some(Preview {
-                name,
-                texture: None,
-                size: [0, 0],
-                error: None,
-            });
-            return;
+        if self.audio.is_playing() || !self.audio.name.is_empty() {
+            self.audio.stop();
         }
-        let ext = entry.ext();
-        let is_image = matches!(
-            ext.as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico"
-        );
-        if !is_image {
-            self.preview = Some(Preview {
-                name,
-                texture: None,
-                size: [0, 0],
-                error: None,
-            });
-            return;
-        }
-        if entry.size > 64 * 1024 * 1024 {
-            self.preview = Some(Preview {
-                name,
-                texture: None,
-                size: [0, 0],
-                error: Some("The image is too large to preview".into()),
-            });
-            return;
-        }
-        match engine::read_entry(info, &name) {
-            Ok(bytes) => match image::load_from_memory(&bytes) {
-                Ok(img) => {
-                    let rgba = img.to_rgba8();
-                    let (w, h) = rgba.dimensions();
-                    let color = egui::ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        rgba.as_raw(),
-                    );
-                    let tex = ctx.load_texture(
-                        format!("preview:{name}"),
-                        color,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.preview = Some(Preview {
-                        name,
-                        texture: Some(tex),
-                        size: [w as usize, h as usize],
-                        error: None,
-                    });
-                }
-                Err(e) => {
-                    self.preview = Some(Preview {
-                        name,
-                        texture: None,
-                        size: [0, 0],
-                        error: Some(e.to_string()),
-                    })
-                }
-            },
-            Err(e) => {
+        let Some(info) = self.archive.clone() else { return };
+        let Some(entry) = info.find(&name) else {
+            // Synthesised folder rows have no entry of their own.
+            if name.ends_with('/') {
                 self.preview = Some(Preview {
                     name,
-                    texture: None,
-                    size: [0, 0],
-                    error: Some(e.to_string()),
-                })
+                    kind: Kind::Binary,
+                    state: PreviewState::Folder,
+                });
             }
+            return;
+        };
+        let kind = classify(&entry.ext());
+        let state = if entry.is_dir {
+            PreviewState::Folder
+        } else if matches!(kind, Kind::Video | Kind::Archive | Kind::Document) {
+            PreviewState::External
+        } else if entry.size > PREVIEW_MAX_BYTES {
+            PreviewState::TooLarge
+        } else {
+            self.loader.request_preview(&info, &name, kind);
+            PreviewState::Loading
+        };
+        self.preview = Some(Preview { name, kind, state });
+    }
+
+    /// Move finished background reads into textures / preview state.
+    pub fn pump_loader(&mut self, ctx: &egui::Context) {
+        use crate::preview::Payload;
+        // A handful per frame keeps texture uploads from causing hitches.
+        for res in self.loader.drain(8) {
+            if res.thumb {
+                let thumb = match res.result {
+                    Ok(Payload::Image { image, size }) => Thumb::Ready {
+                        texture: ctx.load_texture(
+                            format!("thumb:{}", res.name),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                        size,
+                    },
+                    _ => Thumb::Failed,
+                };
+                self.thumbs.insert(res.name, thumb);
+                continue;
+            }
+            let Some(prev) = self.preview.as_mut() else { continue };
+            if prev.name != res.name {
+                continue;
+            }
+            prev.state = match res.result {
+                Ok(Payload::Image { image, size }) => PreviewState::Image {
+                    texture: ctx.load_texture(
+                        format!("preview:{}", res.name),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ),
+                    size,
+                },
+                Ok(Payload::Text {
+                    text,
+                    lines,
+                    encoding,
+                    truncated,
+                }) => {
+                    let mut starts = vec![0];
+                    let mut max_len = 0;
+                    let mut last = 0;
+                    for (i, b) in text.bytes().enumerate() {
+                        if b == b'\n' {
+                            max_len = max_len.max(text[last..i].chars().count());
+                            last = i + 1;
+                            starts.push(last);
+                        }
+                    }
+                    max_len = max_len.max(text[last..].chars().count());
+                    if starts.len() > 1 && last == text.len() {
+                        starts.pop(); // trailing newline, no empty last line
+                    }
+                    PreviewState::Text {
+                        text,
+                        starts,
+                        max_len,
+                        lines,
+                        encoding,
+                        truncated,
+                    }
+                }
+                Ok(Payload::Hex { bytes, total }) => PreviewState::Hex { bytes, total },
+                Ok(Payload::Audio { bytes }) => {
+                    let ext = res.name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                    self.audio.load(&res.name, &ext, bytes);
+                    PreviewState::Audio
+                }
+                Err(e) => PreviewState::Error(e),
+            };
+        }
+        if self.loader.has_pending_results() {
+            ctx.request_repaint();
+        }
+        if self.thumbs.len() > 800 {
+            self.thumbs.clear();
+        }
+    }
+
+    /// Thumbnail for an image entry, queuing a background decode if needed.
+    pub fn thumb(&mut self, name: &str) -> Option<(egui::TextureId, [usize; 2])> {
+        let info = self.archive.clone()?;
+        // Solid archives decompress whole blocks per file: skip big ones.
+        if info.solid && info.total_packed() > 512 * 1024 * 1024 {
+            return None;
+        }
+        match self.thumbs.get(name) {
+            Some(Thumb::Ready { texture, size }) => Some((texture.id(), *size)),
+            Some(Thumb::Failed) => None,
+            Some(Thumb::Pending(at)) if at.elapsed() < Duration::from_secs(4) => None,
+            _ => {
+                self.thumbs.insert(name.to_string(), Thumb::Pending(Instant::now()));
+                self.loader.request_thumb(&info, name, 256);
+                None
+            }
+        }
+    }
+
+    /// Extract one entry into the temp folder and return its path.
+    pub fn extract_to_temp(&mut self, name: &str) -> Option<PathBuf> {
+        let info = self.archive.clone()?;
+        let entry = info.find(name)?;
+        match engine::read_entry(&info, name) {
+            Ok(bytes) => {
+                let dir = self.settings.temp_path();
+                let _ = std::fs::create_dir_all(&dir);
+                let out = dir.join(entry.base_name());
+                match std::fs::write(&out, bytes) {
+                    Ok(()) => Some(out),
+                    Err(e) => {
+                        self.toast(&format!("Cannot write a temporary file: {e}"), true);
+                        None
+                    }
+                }
+            }
+            Err(e) => {
+                self.toast(&e.to_string(), true);
+                None
+            }
+        }
+    }
+
+    /// Open an entry with the program Windows associates with it.
+    pub fn open_entry_external(&mut self, name: &str) {
+        let is_exe = matches!(
+            name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(),
+            "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs" | "scr"
+        );
+        let Some(out) = self.extract_to_temp(name) else { return };
+        if is_exe && self.settings.ask_before_open_executable {
+            self.toast("This is an executable file and was extracted, not run", false);
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", out.display()))
+                .spawn();
+        } else if is_exe {
+            let _ = std::process::Command::new(&out).spawn();
+        } else if let Err(e) = open_in_explorer(&out) {
+            self.toast(&format!("Cannot open the file: {e}"), true);
+        }
+    }
+
+    /// Open an archive stored inside the current archive.
+    pub fn open_nested(&mut self, name: &str) {
+        if let Some(out) = self.extract_to_temp(name) {
+            self.open_archive(out);
+        }
+    }
+
+    /// Double-click / Enter on a file row.
+    pub fn activate_file(&mut self, name: &str) {
+        use crate::settings::DoubleClick;
+        match self.settings.double_click {
+            DoubleClick::Preview => {
+                if !self.settings.show_preview {
+                    self.settings.show_preview = true;
+                }
+                // Images get the full-window viewer on a second activation.
+                if let Some(p) = &self.preview {
+                    if p.name == name && matches!(p.state, PreviewState::Image { .. }) {
+                        self.lightbox = Some(Lightbox::default());
+                    }
+                }
+                match self.preview.as_ref() {
+                    Some(p) if p.name == name && matches!(p.state, PreviewState::Audio) => {
+                        self.audio.toggle();
+                    }
+                    // Double-clicking a song plays it once it has loaded.
+                    _ if crate::preview::classify(
+                        &name.rsplit('.').next().unwrap_or("").to_ascii_lowercase(),
+                    ) == crate::preview::Kind::Audio =>
+                    {
+                        self.audio.autoplay_for = Some(name.to_string());
+                    }
+                    _ => {}
+                }
+            }
+            DoubleClick::Open => self.open_entry_external(name),
         }
     }
 
@@ -1620,30 +2081,8 @@ impl App {
                         return;
                     }
                     // Extract to the temp folder and launch it.
-                    match engine::read_entry(info, &key) {
-                        Ok(bytes) => {
-                            let dir = self.settings.temp_path();
-                            let _ = std::fs::create_dir_all(&dir);
-                            let out = dir.join(e.base_name());
-                            if std::fs::write(&out, bytes).is_ok() {
-                                if self.settings.ask_before_open_executable
-                                    && matches!(
-                                        e.ext().as_str(),
-                                        "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs"
-                                    )
-                                {
-                                    self.toast(
-                                        "This is an executable file and was extracted, not run",
-                                        false,
-                                    );
-                                    let _ = open_in_explorer(&out);
-                                } else {
-                                    let _ = std::process::Command::new(&out).spawn();
-                                }
-                            }
-                        }
-                        Err(err) => self.toast(&err.to_string(), true),
-                    }
+                    let name = key.clone();
+                    self.open_entry_external(&name);
                 }
             }
         }
@@ -1672,12 +2111,15 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_job(ctx);
+        self.poll_open(ctx);
+        self.shell_icons.poll(ctx);
+        self.step_theme_transition(ctx);
 
         // ---- global keyboard ----
         let want_keys = !ctx.wants_keyboard_input();
         let mut action: Option<u8> = None;
         ctx.input(|i| {
-            if i.key_pressed(egui::Key::Escape) && self.settings.exit_with_esc && !want_keys {
+            if i.key_pressed(egui::Key::Escape) && self.settings.exit_with_esc && !want_keys && self.lightbox.is_none() {
                 action = Some(1);
             }
             let ctrl = i.modifiers.ctrl;
@@ -1715,21 +2157,19 @@ impl eframe::App for App {
             if ctrl && i.key_pressed(egui::Key::F) {
                 action = Some(11);
             }
-            if i.key_pressed(egui::Key::Backspace) && !want_keys {
-                action = Some(12);
-            }
+
             if i.key_pressed(egui::Key::F1) {
                 action = Some(13);
             }
             if i.key_pressed(egui::Key::F7) {
                 action = Some(14);
             }
-            if i.key_pressed(egui::Key::Enter) && !want_keys {
-                action = Some(15);
-            }
+
         });
 
         // ---- drag and drop ----
+        crate::dragout::filter_own_drops(ctx, &self.settings.temp_path());
+        self.drag_hover = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped.is_empty() {
             let paths: Vec<PathBuf> = dropped
@@ -1743,15 +2183,15 @@ impl eframe::App for App {
 
         self.compute_rows();
         self.update_preview(ctx);
+        self.pump_loader(ctx);
+        self.handle_list_keys(ctx);
 
         // ---- panels ----
         self.ui_menu_bar(ctx);
         self.ui_toolbar(ctx);
         self.ui_status_bar(ctx);
         self.ui_sidebar(ctx);
-        if self.settings.show_preview {
-            self.ui_preview_panel(ctx);
-        }
+        self.ui_preview_panel(ctx);
         self.ui_central(ctx);
 
         // ---- dialogs ----
@@ -1771,12 +2211,16 @@ impl eframe::App for App {
         self.ui_sfx_dialog(ctx);
         self.ui_confirm(ctx);
         self.ui_toast(ctx);
+        self.ui_lightbox(ctx);
         self.ui_progress_overlay(ctx);
+        self.ui_drop_overlay(ctx);
 
         // ---- deferred actions ----
         match action {
             Some(1) => {
-                if self.dialogs.open_count() > 0 {
+                if self.lightbox.is_some() {
+                    self.lightbox = None;
+                } else if self.dialogs.open_count() > 0 {
                     self.close_top_dialog();
                 } else if self.settings.exit_with_esc {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1798,10 +2242,10 @@ impl eframe::App for App {
                 self.dialogs.find = true;
                 self.find.active = true;
             }
-            Some(12) => self.go_up(),
+
             Some(13) => self.dialogs.about = true,
             Some(14) => self.settings.show_tree = !self.settings.show_tree,
-            Some(15) => self.open_selected(),
+
             _ => {}
         }
 
@@ -1835,7 +2279,15 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.settings.save();
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
+        // Idle means idle: animations, jobs and toasts request their own
+        // repaints; Windows theme changes arrive as winit events.
+        if self.settings.theme_mode == ThemeMode::System {
+            if let Some(t) = ctx.system_theme() {
+                if (t == egui::Theme::Dark) != self.dark {
+                    self.apply_settings(ctx);
+                }
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -2016,6 +2468,27 @@ fn rfd_input_dialog(title: &str, label: &str, value: &str) -> Option<String> {
 }
 
 impl App {
+    /// Advance an in-flight theme crossfade by one frame.
+    fn step_theme_transition(&mut self, ctx: &egui::Context) {
+        let Some((from, start)) = &self.theme_from else {
+            return;
+        };
+        let raw = (start.elapsed().as_secs_f32() / crate::ui::anim::SLOW).clamp(0.0, 1.0);
+        if raw >= 1.0 {
+            self.palette = self.palette_target.clone();
+            self.theme_from = None;
+        } else {
+            let t = egui::emath::easing::cubic_in_out(raw);
+            self.palette = Palette::lerp(from, &self.palette_target, t);
+            ctx.request_repaint();
+        }
+        theme::apply_palette(ctx, &self.settings, &self.palette);
+    }
+
+    pub fn opening(&self) -> bool {
+        self.pending_open.is_some()
+    }
+
     pub fn palette(&self) -> &Palette {
         &self.palette
     }

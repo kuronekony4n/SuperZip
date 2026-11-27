@@ -2,8 +2,8 @@
 //!
 //! Strings are keyed by their English text, so a missing translation simply
 //! falls back to English. Translation files use the same `KEY = VALUE` format
-//! as Bandizip `.lang` files (`[SECTION]` headers and `[br]` line breaks are
-//! understood), which means an existing Bandizip language file can be dropped
+//! as old superzip `.lang` files (`[SECTION]` headers and `[br]` line breaks are
+//! understood), which means an existing old superzip language file can be dropped
 //! into `langs/` and used as-is for the strings it shares with SuperZip.
 
 use std::collections::HashMap;

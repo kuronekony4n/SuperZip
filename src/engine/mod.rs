@@ -925,7 +925,7 @@ pub fn save_stream<R: Read>(
 }
 
 // ---------------------------------------------------------------------------
-// Update operations (ZIP only, matching Bandizip's scope)
+// Update operations (ZIP only, matching old superzip's scope)
 // ---------------------------------------------------------------------------
 
 pub fn can_modify(info: &ArchiveInfo) -> bool {

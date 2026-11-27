@@ -175,7 +175,8 @@ impl Tree {
         // Post-order aggregation of sizes (deepest first).
         let mut keys: Vec<(usize, String)> = dirs
             .keys()
-            .map(|k| (k.matches('/').count(), k.clone()))
+            // The root has depth 0 and "a" depth 1, so children always come first.
+            .map(|k| (if k.is_empty() { 0 } else { k.matches('/').count() + 1 }, k.clone()))
             .collect();
         keys.sort_by(|a, b| b.0.cmp(&a.0));
         let mut by_index: HashMap<usize, (u64, u64)> = HashMap::new();
@@ -483,5 +484,24 @@ mod tests {
         assert_eq!(node.total_size, 150);
         assert_eq!(node.total_packed, 50);
         assert_eq!(tree.node("").unwrap().subdirs, vec!["docs".to_string()]);
+    }
+
+    /// The root used to share depth 0 with top-level folders, so its total
+    /// depended on HashMap order. Build repeatedly to catch any ordering luck.
+    #[test]
+    fn root_total_includes_top_level_folders() {
+        for _ in 0..64 {
+            let mut entries = Vec::new();
+            for (i, name) in ["code/a.rs", "misc/b.bin", "music/c.wav", "photos/d.png", "readme.md"]
+                .iter()
+                .enumerate()
+            {
+                let mut e = Entry::new(i, *name);
+                e.size = 10;
+                entries.push(e);
+            }
+            let tree = Tree::build(&entries, false);
+            assert_eq!(tree.node("").unwrap().total_size, 50);
+        }
     }
 }

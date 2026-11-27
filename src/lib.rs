@@ -6,6 +6,8 @@
 
 pub mod amsi;
 pub mod app;
+pub mod audio;
+pub mod dragout;
 pub mod engine;
 pub mod error;
 pub mod format;
@@ -14,7 +16,9 @@ pub mod jobs;
 pub mod model;
 pub mod passman;
 pub mod platform;
+pub mod preview;
 pub mod settings;
+pub mod shellicon;
 pub mod theme;
 pub mod ui;
 

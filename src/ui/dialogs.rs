@@ -1,13 +1,20 @@
 //! Application dialogs (extract, create, password, duplicates, about, ...).
+//!
+//! Every dialog is built from the shared pieces in `ui/mod.rs`: `dialog_with`
+//! (header + body + footer band), `field`, `text_input`, `password_input`,
+//! `combo`, `group`/`card`, `choice`, `segmented` and `notice`.
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, RichText, Vec2};
 
-use super::{dialog, dialog_footer, ghost_button, primary_button, section_label};
-use crate::app::{
-    App, CreateDlg, DropDlg, DuplicateDlg, PasswordDlg, RenameDlg, SfxDlg,
+use super::icons::Icon;
+use super::{
+    autofocus, card, choice, combo, dialog_footer, dialog_footer_split, dialog_with, field,
+    ghost_button, group, hint, kv_row, lead, notice, password_input, path_input, primary_action,
+    segmented, text_area, text_input, two_columns, DialogHead, Tone,
 };
+use crate::app::{App, CreateDlg, DropDlg, DuplicateDlg, PasswordDlg, RenameDlg, SfxDlg};
 use crate::engine::{CreatePlan, EncKind, ExtractPlan, SfxMeta};
 use crate::format::Format;
 use crate::model::format_size;
@@ -60,105 +67,98 @@ impl App {
             .map(|i| i.entries.iter().any(|e| e.encrypted))
             .unwrap_or(false);
         let mut remember = d.remember;
+        let total = info.as_ref().map(|i| i.entries.len()).unwrap_or(0);
+        let archive_name = info
+            .as_ref()
+            .and_then(|i| i.path.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let subtitle = format!(
+            "{archive_name} · {} item(s) · {}",
+            if d.all { total } else { d.count },
+            format_size(d.bytes)
+        );
 
-        let (closed, _) = dialog(ctx, "extract", "Extract", &p, 580.0, |ui| {
-            section_label(ui, &p, "Destination path");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.dest)
-                        .desired_width(440.0)
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
-                if ghost_button(ui, &p, "Browse…").clicked() {
-                    browse = true;
-                }
+        let head = DialogHead::icon(Icon::Extract).subtitle(&subtitle);
+        let (closed, _) = dialog_with(ctx, "extract", "Extract Files", head, &p, 560.0, |ui| {
+            field(ui, &p, "Destination folder", None, |ui| {
+                browse = path_input(ui, &p, &mut d.dest, "Folder to extract into");
             });
-            ui.add_space(10.0);
-            section_label(ui, &p, "Extract");
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let total = info.as_ref().map(|i| i.entries.len()).unwrap_or(0);
-                if ui.radio(!d.all, format!("Selected files ({})", d.count)).clicked() {
-                    d.all = false;
-                }
-                if ui.radio(d.all, format!("All files ({total})")).clicked() {
-                    d.all = true;
-                    d.count = total;
-                }
-            });
-            ui.add_space(8.0);
-            let mut sub = d.subfolder == SubfolderMode::ArchiveName;
-            if ui
-                .checkbox(&mut sub, "Extract to \"Archive-Name\" folder under the selected folder")
-                .changed()
-            {
-                d.subfolder = if sub {
-                    SubfolderMode::ArchiveName
-                } else {
-                    SubfolderMode::None
-                };
-            }
-            let mut flat = d.flat;
-            if ui
-                .checkbox(&mut flat, "Extract files without directory names")
-                .changed()
-            {
-                d.flat = flat;
-            }
             ui.add_space(4.0);
-            ui.checkbox(&mut d.delete_after, "Delete the archive after extracting");
-            ui.checkbox(&mut remember, "Remember these settings");
-            ui.add_space(10.0);
-            section_label(ui, &p, "Existing files");
-            egui::ComboBox::from_id_salt("overwrite")
-                .selected_text(d.overwrite.label())
-                .width(240.0)
-                .show_ui(ui, |ui| {
-                    for policy in [
-                        OverwritePolicy::Overwrite,
-                        OverwritePolicy::Skip,
-                        OverwritePolicy::Rename,
-                        OverwritePolicy::Ask,
-                    ] {
-                        ui.selectable_value(&mut d.overwrite, policy, policy.label());
+            field(ui, &p, "Files", None, |ui| {
+                let sel = format!("Selected ({})", d.count);
+                let all = format!("All files ({total})");
+                let mut all_flag = d.all;
+                if segmented(ui, &p, &mut all_flag, &[(false, sel.as_str()), (true, all.as_str())]) {
+                    d.all = all_flag;
+                    if all_flag {
+                        d.count = total;
                     }
-                });
-            if has_encrypted {
-                ui.add_space(10.0);
-                section_label(ui, &p, "Password");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut d.password)
-                            .password(!d.show_password)
-                            .hint_text("Password")
-                            .desired_width(260.0)
-                            .margin(egui::Margin::symmetric(8, 5)),
-                    );
-                    ui.checkbox(&mut d.show_password, "Show");
-                });
-            }
-            ui.add_space(10.0);
-            let summary = format!(
-                "{} item(s) · {}",
-                if d.all {
-                    info.as_ref().map(|i| i.entries.len()).unwrap_or(0)
-                } else {
-                    d.count
-                },
-                format_size(d.bytes)
-            );
-            ui.label(RichText::new(summary).size(11.0).color(p.text_faint));
-
-            dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Extract").clicked() {
-                    start = true;
-                }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Cancel").clicked() {
-                    keep = false;
                 }
             });
+            ui.add_space(4.0);
+            group(ui, &p, "Options", |ui| {
+                let mut sub = d.subfolder == SubfolderMode::ArchiveName;
+                if super::check(ui, &mut sub, "Extract into a folder named after the archive")
+                    .changed()
+                {
+                    d.subfolder = if sub {
+                        SubfolderMode::ArchiveName
+                    } else {
+                        SubfolderMode::None
+                    };
+                }
+                super::check(ui, &mut d.flat, "Ignore folder paths (put every file in one folder)");
+                super::check(ui, &mut d.delete_after, "Delete the archive after extracting");
+            });
+            ui.add_space(4.0);
+            two_columns(
+                ui,
+                |ui| {
+                    field(ui, &p, "If a file already exists", None, |ui| {
+                        combo(ui, &p, "overwrite", d.overwrite.label(), f32::INFINITY, |ui| {
+                            for policy in [
+                                OverwritePolicy::Ask,
+                                OverwritePolicy::Overwrite,
+                                OverwritePolicy::Skip,
+                                OverwritePolicy::Rename,
+                            ] {
+                                ui.selectable_value(&mut d.overwrite, policy, policy.label());
+                            }
+                        });
+                    });
+                },
+                |ui| {
+                    if has_encrypted {
+                        field(ui, &p, "Password", None, |ui| {
+                            password_input(
+                                ui,
+                                &p,
+                                &mut d.password,
+                                &mut d.show_password,
+                                f32::INFINITY,
+                                "Needed for encrypted files",
+                            );
+                        });
+                    }
+                },
+            );
+
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
+                    super::check(ui, &mut remember, "Remember these settings");
+                },
+                |ui| {
+                    if primary_action(ui, &p, "Extract") {
+                        start = true;
+                    }
+                    if ghost_button(ui, &p, "Cancel").clicked() {
+                        keep = false;
+                    }
+                },
+            );
         });
 
         if closed {
@@ -229,33 +229,36 @@ impl App {
         let mut browse_dir = false;
         let mut add_files = false;
         let mut open_sfx = false;
+        let subtitle = format!(
+            "{} file(s) · {}",
+            d.total_files,
+            format_size(d.total_bytes)
+        );
 
-        let (closed, _) = dialog(ctx, "create", "New Archive", &p, 640.0, |ui| {
-            ui.horizontal(|ui| {
+        let head = DialogHead::icon(Icon::New).subtitle(&subtitle);
+        let (closed, _) = dialog_with(ctx, "create", "New Archive", head, &p, 620.0, |ui| {
+            // Name + format
+            let fmt_w = 180.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let name_w = ui.available_width() - fmt_w - 16.0;
                 ui.vertical(|ui| {
-                    section_label(ui, &p, "File name");
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut d.name)
-                                .desired_width(300.0)
-                                .margin(egui::Margin::symmetric(8, 5)),
-                        );
-                        ui.label(
-                            RichText::new(ext_with_dot(d.format))
-                                .size(12.0)
-                                .color(p.text_faint),
-                        );
+                    ui.set_width(name_w);
+                    field(ui, &p, "Archive name", None, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let ext = ext_with_dot(d.format);
+                            let ext_w = super::text_width(ui, ext, 12.5) + 6.0;
+                            let resp = text_input(ui, &p, &mut d.name, name_w - ext_w - 6.0, "archive");
+                            autofocus(ui, &resp);
+                            ui.label(RichText::new(ext).size(12.5).color(p.text_faint));
+                        });
                     });
                 });
-                ui.add_space(16.0);
                 ui.vertical(|ui| {
-                    section_label(ui, &p, "Archive format");
-                    ui.add_space(4.0);
-                    egui::ComboBox::from_id_salt("format")
-                        .selected_text(d.format.display_name())
-                        .width(160.0)
-                        .show_ui(ui, |ui| {
+                    ui.set_width(fmt_w);
+                    field(ui, &p, "Format", None, |ui| {
+                        combo(ui, &p, "format", d.format.display_name(), fmt_w, |ui| {
                             for f in Format::CREATABLE {
                                 if ui
                                     .selectable_value(&mut d.format, *f, f.display_name())
@@ -270,213 +273,157 @@ impl App {
                                 }
                             }
                         });
+                    });
                 });
             });
-            ui.add_space(10.0);
-            section_label(ui, &p, "Target folder");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.dest_dir)
-                        .desired_width(460.0)
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
-                if ghost_button(ui, &p, "Browse…").clicked() {
-                    browse_dir = true;
-                }
+            field(ui, &p, "Save to", None, |ui| {
+                browse_dir = path_input(ui, &p, &mut d.dest_dir, "Folder for the new archive");
             });
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    section_label(ui, &p, "Compression level");
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Slider::new(&mut d.level, 0..=9)
-                            .custom_formatter(|n, _| level_name(n as u8).to_string())
-                            .show_value(true),
-                    );
-                });
-                ui.add_space(20.0);
-                ui.vertical(|ui| {
-                    section_label(ui, &p, "Split to volumes");
-                    ui.add_space(2.0);
-                    let split_val = crate::settings::parse_size(&d.split).unwrap_or(0);
-                    let current = if split_val == 0 {
-                        "No split"
-                    } else {
-                        SPLIT_CHOICES
-                            .iter()
-                            .find(|(_, v)| *v == split_val)
-                            .map(|(l, _)| *l)
-                            .unwrap_or("Custom…")
-                    };
-                    egui::ComboBox::from_id_salt("split")
-                        .selected_text(current)
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            for (label, size) in SPLIT_CHOICES {
-                                if ui.selectable_label(false, *label).clicked() {
-                                    d.split = if *size == 0 {
-                                        String::new()
-                                    } else {
-                                        format!("{}MB", size / (1024 * 1024))
-                                    };
-                                }
-                            }
+            ui.add_space(2.0);
+            two_columns(
+                ui,
+                |ui| {
+                    field(ui, &p, "Compression level", None, |ui| {
+                        ui.set_min_height(super::FIELD_H);
+                        super::slider(ui, &p, &mut d.level, 0..=9, 1.0, f32::INFINITY, 96.0, |n| {
+                            format!("{} · {}", n as u8, level_name(n as u8))
                         });
-                    ui.add(
-                        egui::TextEdit::singleline(&mut d.split)
-                            .hint_text("e.g. 100MB")
-                            .desired_width(120.0)
-                            .margin(egui::Margin::symmetric(8, 4)),
-                    );
-                });
-            });
-
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let can_encrypt = matches!(
-                    d.format,
-                    Format::Zip | Format::ZipX | Format::SevenZ
-                );
-                ui.vertical(|ui| {
-                    section_label(ui, &p, "Encryption");
-                    ui.add_space(2.0);
-                    ui.add_enabled_ui(can_encrypt, |ui| {
-                        egui::ComboBox::from_id_salt("enc")
-                            .selected_text(d.encryption.label())
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for kind in [
-                                    EncKind::None,
-                                    EncKind::ZipCrypto,
-                                    EncKind::Aes256,
-                                    EncKind::Aes128,
-                                ] {
-                                    if kind == EncKind::Aes128
-                                        && d.format == Format::SevenZ
-                                    {
-                                        continue;
+                    });
+                },
+                |ui| {
+                    field(ui, &p, "Split into volumes", None, |ui| {
+                        let split_val = crate::settings::parse_size(&d.split).unwrap_or(0);
+                        let current = if split_val == 0 {
+                            "No split"
+                        } else {
+                            SPLIT_CHOICES
+                                .iter()
+                                .find(|(_, v)| *v == split_val)
+                                .map(|(l, _)| *l)
+                                .unwrap_or("Custom size")
+                        };
+                        ui.horizontal(|ui| {
+                            let w = ui.available_width();
+                            combo(ui, &p, "split", current, w * 0.58, |ui| {
+                                for (label, size) in SPLIT_CHOICES {
+                                    if ui.selectable_label(*size == split_val, *label).clicked() {
+                                        d.split = if *size == 0 {
+                                            String::new()
+                                        } else {
+                                            format!("{}MB", size / (1024 * 1024))
+                                        };
                                     }
-                                    ui.selectable_value(&mut d.encryption, kind, kind.label());
                                 }
                             });
+                            text_input(ui, &p, &mut d.split, f32::INFINITY, "e.g. 100MB");
+                        });
                     });
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    section_label(ui, &p, "Password");
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.add_enabled(
-                            d.encryption != EncKind::None,
-                            egui::TextEdit::singleline(&mut d.password)
-                                .password(!d.show_password)
-                                .desired_width(170.0)
-                                .margin(egui::Margin::symmetric(8, 5)),
-                        );
-                        ui.add_enabled(
-                            d.encryption != EncKind::None,
-                            egui::TextEdit::singleline(&mut d.password2)
-                                .password(!d.show_password)
-                                .hint_text("Repeat")
-                                .desired_width(170.0)
-                                .margin(egui::Margin::symmetric(8, 5)),
-                        );
-                        ui.checkbox(&mut d.show_password, "");
+                },
+            );
+
+            let can_encrypt = matches!(d.format, Format::Zip | Format::ZipX | Format::SevenZ);
+            group(ui, &p, "Encryption", |ui| {
+                ui.add_enabled_ui(can_encrypt, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let w = (ui.available_width() - 20.0) / 3.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            field(ui, &p, "Method", None, |ui| {
+                                combo(ui, &p, "enc", d.encryption.label(), w, |ui| {
+                                    for kind in [
+                                        EncKind::None,
+                                        EncKind::ZipCrypto,
+                                        EncKind::Aes256,
+                                        EncKind::Aes128,
+                                    ] {
+                                        if kind == EncKind::Aes128 && d.format == Format::SevenZ {
+                                            continue;
+                                        }
+                                        ui.selectable_value(&mut d.encryption, kind, kind.label());
+                                    }
+                                });
+                            });
+                        });
+                        let on = d.encryption != EncKind::None;
+                        ui.add_enabled_ui(on, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                field(ui, &p, "Password", None, |ui| {
+                                    password_input(ui, &p, &mut d.password, &mut d.show_password, w, "");
+                                });
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                field(ui, &p, "Repeat password", None, |ui| {
+                                    password_input(ui, &p, &mut d.password2, &mut d.show_password, w, "");
+                                });
+                            });
+                        });
                     });
                     if d.format == Format::SevenZ {
-                        ui.checkbox(&mut d.encrypt_names, "Encrypt file names");
+                        super::check(ui, &mut d.encrypt_names, "Encrypt file names");
                     }
                 });
+                if !can_encrypt {
+                    hint(ui, &p, "This format cannot be encrypted. Choose ZIP, ZIPX or 7z.");
+                }
             });
 
-            ui.add_space(10.0);
-            let label = if d.advanced {
-                "Fewer options"
-            } else {
-                "More options"
-            };
+            let label = if d.advanced { "Fewer options" } else { "More options" };
             if super::expand_button(ui, &p, label, d.advanced) {
                 d.advanced = !d.advanced;
             }
             if d.advanced {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut d.test_after, "Test the archive after compression");
-                    ui.add_space(10.0);
-                    ui.checkbox(&mut d.delete_src, "Delete files after archiving");
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut d.store_symlinks, "Store symbolic links");
-                    ui.add_space(10.0);
-                    let mut each = d.each_name;
-                    if ui
-                        .checkbox(&mut each, "Compress to each file/folder name")
-                        .changed()
-                    {
-                        d.each_name = each;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let mut sfx = d.sfx;
-                    let can_sfx = matches!(d.format, Format::Zip | Format::ZipX);
-                    if ui
-                        .add_enabled(
+                card(ui, &p, |ui| {
+                    two_columns(
+                        ui,
+                        |ui| {
+                            super::check(ui, &mut d.test_after, "Test the archive afterwards");
+                            super::check(ui, &mut d.store_symlinks, "Store symbolic links");
+                        },
+                        |ui| {
+                            super::check(ui, &mut d.delete_src, "Delete the source files");
+                            super::check(ui, &mut d.each_name, "One archive per file / folder");
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        let can_sfx = matches!(d.format, Format::Zip | Format::ZipX);
+                        ui.add_enabled(
                             can_sfx,
-                            egui::Checkbox::new(&mut sfx, "Create a self-extracting .exe"),
-                        )
-                        .changed()
-                    {
-                        d.sfx = sfx;
-                    }
-                    if can_sfx && ghost_button(ui, &p, "SFX Settings…").clicked() {
-                        open_sfx = true;
-                    }
+                            egui::Checkbox::new(&mut d.sfx, "Create a self-extracting .exe"),
+                        );
+                        if can_sfx {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ghost_button(ui, &p, "SFX Settings…").clicked() {
+                                    open_sfx = true;
+                                }
+                            });
+                        }
+                    });
+                    field(ui, &p, "Comment", None, |ui| {
+                        text_area(ui, &p, &mut d.comment, 2, "Optional text stored in the archive");
+                    });
                 });
-                ui.add_space(4.0);
-                section_label(ui, &p, "Comment");
-                ui.add(
-                    egui::TextEdit::multiline(&mut d.comment)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
             }
 
-            ui.add_space(10.0);
-            let (rect, _) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), 1.0),
-                egui::Sense::hover(),
-            );
-            ui.painter().rect_filled(rect, 0, p.border);
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} file(s) · {}",
-                        d.total_files,
-                        format_size(d.total_bytes)
-                    ))
-                    .size(11.5)
-                    .color(p.text_muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
                     if ghost_button(ui, &p, "Add Files…").clicked() {
                         add_files = true;
                     }
-                });
-            });
-
-            dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Start").clicked() {
-                    start = true;
-                }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Cancel").clicked() {
-                    keep = false;
-                }
-            });
+                },
+                |ui| {
+                    if primary_action(ui, &p, "Create") {
+                        start = true;
+                    }
+                    if ghost_button(ui, &p, "Cancel").clicked() {
+                        keep = false;
+                    }
+                },
+            );
         });
 
         if closed {
@@ -638,41 +585,29 @@ impl App {
         let mut keep = true;
         let mut ok = false;
         let ask_confirm = d.ask_confirm;
-        let (closed, _) = dialog(ctx, "password", &d.title.clone(), &p, 440.0, |ui| {
-            ui.label(RichText::new(&d.description).size(12.0).color(p.text_muted));
-            ui.add_space(10.0);
-            section_label(ui, &p, "Password");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.value)
-                        .password(!d.show)
-                        .desired_width(300.0)
-                        .hint_text("Enter password")
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
-                ui.checkbox(&mut d.show, "Show");
+        let title = d.title.clone();
+        let head = DialogHead::icon(Icon::Lock);
+        let (closed, _) = dialog_with(ctx, "password", &title, head, &p, 440.0, |ui| {
+            if !d.description.is_empty() {
+                lead(ui, &p, &d.description);
+                ui.add_space(2.0);
+            }
+            field(ui, &p, "Password", None, |ui| {
+                let resp = password_input(ui, &p, &mut d.value, &mut d.show, f32::INFINITY, "Enter password");
+                autofocus(ui, &resp);
             });
             if ask_confirm {
-                ui.add_space(6.0);
-                section_label(ui, &p, "Confirm");
-                ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.confirm)
-                        .password(!d.show)
-                        .desired_width(300.0)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
+                field(ui, &p, "Confirm password", None, |ui| {
+                    password_input(ui, &p, &mut d.confirm, &mut d.show, f32::INFINITY, "Type it again");
+                });
             }
             if let Some(err) = &d.error {
-                ui.add_space(8.0);
-                ui.label(RichText::new(err).size(11.5).color(p.danger));
+                notice(ui, &p, Tone::Danger, err);
             }
             dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "OK").clicked() {
+                if primary_action(ui, &p, "OK") {
                     ok = true;
                 }
-                ui.add_space(8.0);
                 if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
@@ -708,28 +643,36 @@ impl App {
         let p = self.palette.clone();
         let mut keep = true;
         let mut go = false;
-        let (closed, _) = dialog(ctx, "dupe", "Duplicated Files", &p, 460.0, |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} file(s) already exist in the destination folder.",
+        let head = DialogHead::icon(Icon::Info).tone(Tone::Warning);
+        let (closed, _) = dialog_with(ctx, "dupe", "Files Already Exist", head, &p, 460.0, |ui| {
+            lead(
+                ui,
+                &p,
+                &format!(
+                    "{} file(s) already exist in the destination folder. What should happen to them?",
                     d.conflicts
-                ))
-                .size(12.5)
-                .color(p.text),
+                ),
             );
-            ui.add_space(10.0);
-            section_label(ui, &p, "Choose the option below");
-            ui.add_space(4.0);
-            ui.radio_value(&mut d.policy, OverwritePolicy::Overwrite, "Overwrite");
-            ui.radio_value(&mut d.policy, OverwritePolicy::Skip, "Skip");
-            ui.radio_value(&mut d.policy, OverwritePolicy::Rename, "Rename automatically");
-            ui.add_space(6.0);
-            ui.checkbox(&mut d.apply_all, "Apply to all files");
+            ui.add_space(2.0);
+            for (policy, title, desc) in [
+                (OverwritePolicy::Overwrite, "Overwrite", "Replace the existing files"),
+                (OverwritePolicy::Skip, "Skip", "Keep the existing files untouched"),
+                (
+                    OverwritePolicy::Rename,
+                    "Rename automatically",
+                    "Keep both; the new files get a number",
+                ),
+            ] {
+                if choice(ui, &p, d.policy == policy, title, Some(desc)).clicked() {
+                    d.policy = policy;
+                }
+            }
+            ui.add_space(2.0);
+            super::check(ui, &mut d.apply_all, "Apply to all files");
             dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Continue").clicked() {
+                if primary_action(ui, &p, "Continue") {
                     go = true;
                 }
-                ui.add_space(8.0);
                 if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
@@ -757,32 +700,56 @@ impl App {
         };
         let p = self.palette.clone();
         let mut keep = true;
-        let mut choice = 0u8;
+        let mut ok = false;
+        // The choice lives in egui memory so it survives between frames
+        // (it used to be a local reset to "Open" every frame).
+        let choice_id = egui::Id::new("sz_drop_choice");
+        let mut pick: u8 = ctx.data(|m| m.get_temp(choice_id)).unwrap_or(0);
         let count = d.paths.len();
-        let (closed, _) = dialog(ctx, "drop", "Select Archive Option", &p, 440.0, |ui| {
-            ui.label(
-                RichText::new(format!("{count} item(s) dropped. Select the option below:"))
-                    .size(12.0)
-                    .color(p.text_muted),
-            );
-            ui.add_space(10.0);
-            ui.radio_value(&mut choice, 0, "Open Archive");
-            ui.radio_value(&mut choice, 1, "New Archive");
-            let can_add = self.can_modify();
+        let can_add = self.can_modify();
+        if pick == 2 && !can_add {
+            pick = 0;
+        }
+        let head = DialogHead::icon(Icon::Add);
+        let (closed, _) = dialog_with(ctx, "drop", "Dropped Files", head, &p, 460.0, |ui| {
+            lead(ui, &p, &format!("{count} item(s) dropped. What do you want to do?"));
+            ui.add_space(2.0);
+            if choice(ui, &p, pick == 0, "Open as archive", Some("Open the first dropped item")).clicked() {
+                pick = 0;
+            }
+            if choice(ui, &p, pick == 1, "Create a new archive", Some("Compress the dropped items")).clicked() {
+                pick = 1;
+            }
             ui.add_enabled_ui(can_add, |ui| {
-                ui.radio_value(&mut choice, 2, "Add File(s) to Current Archive");
+                let desc = if can_add {
+                    "Add them to the archive that is open now"
+                } else {
+                    "Open a ZIP, 7z or TAR archive first"
+                };
+                if choice(ui, &p, pick == 2, "Add to the current archive", Some(desc)).clicked() {
+                    pick = 2;
+                }
             });
             dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "OK").clicked() {
+                if primary_action(ui, &p, "Continue") {
+                    ok = true;
+                }
+                if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
             });
-            let _ = keep;
         });
-        if closed {
+        ctx.data_mut(|m| m.insert_temp(choice_id, pick));
+        if closed || !keep {
+            ctx.data_mut(|m| m.remove::<u8>(choice_id));
             return;
         }
-        match choice {
+        if !ok {
+            self.dialogs.drop = Some(d);
+            return;
+        }
+        ctx.data_mut(|m| m.remove::<u8>(choice_id));
+        match pick {
             0 => {
                 if let Some(first) = d.paths.first() {
                     self.open_archive(first.clone());
@@ -804,30 +771,20 @@ impl App {
         let p = self.palette.clone();
         let mut keep = true;
         let mut ok = false;
-        let (closed, _) = dialog(ctx, "rename", "Rename File", &p, 420.0, |ui| {
-            ui.label(
-                RichText::new(&d.from)
-                    .size(11.5)
-                    .color(p.text_faint),
-            );
-            ui.add_space(8.0);
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut d.to)
-                    .desired_width(360.0)
-                    .margin(egui::Margin::symmetric(8, 6)),
-            );
-            if !resp.has_focus() {
-                resp.request_focus();
-            }
+        let from = d.from.clone();
+        let head = DialogHead::icon(Icon::Edit).subtitle(&from);
+        let (closed, _) = dialog_with(ctx, "rename", "Rename", head, &p, 440.0, |ui| {
+            field(ui, &p, "New name", None, |ui| {
+                let resp = text_input(ui, &p, &mut d.to, f32::INFINITY, "");
+                autofocus(ui, &resp);
+            });
             if let Some(err) = &d.error {
-                ui.add_space(6.0);
-                ui.label(RichText::new(err).size(11.5).color(p.danger));
+                notice(ui, &p, Tone::Danger, err);
             }
             dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Rename").clicked() {
+                if primary_action(ui, &p, "Rename") {
                     ok = true;
                 }
-                ui.add_space(8.0);
                 if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
@@ -860,37 +817,22 @@ impl App {
         let mut keep = true;
         let mut save = false;
         let can = self.can_modify();
-        let (closed, _) = dialog(ctx, "comment", "Archive Comment", &p, 560.0, |ui| {
-            ui.label(
-                RichText::new("Add or edit the comment stored in this archive.")
-                    .size(11.5)
-                    .color(p.text_muted),
-            );
-            ui.add_space(8.0);
-            ui.add_enabled(
-                can,
-                egui::TextEdit::multiline(&mut self.comment_text)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 6)),
-            );
+        let name = self.archive_file_name();
+        let head = DialogHead::icon(Icon::Edit).subtitle(&name);
+        let (closed, _) = dialog_with(ctx, "comment", "Archive Comment", head, &p, 560.0, |ui| {
             if !can {
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Only ZIP archives can store a comment.")
-                        .size(11.0)
-                        .color(p.warning),
-                );
+                notice(ui, &p, Tone::Warning, "Only ZIP archives can store a comment.");
             }
+            ui.add_enabled_ui(can, |ui| {
+                text_area(ui, &p, &mut self.comment_text, 8, "No comment yet");
+            });
             dialog_footer(ui, &p, |ui| {
-                if ui
-                    .add_enabled(can, egui::Button::new("Save"))
-                    .clicked()
-                {
-                    save = true;
-                }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Close").clicked() {
+                ui.add_enabled_ui(can, |ui| {
+                    if primary_action(ui, &p, "Save") {
+                        save = true;
+                    }
+                });
+                if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
             });
@@ -901,6 +843,14 @@ impl App {
         if save {
             self.save_comment();
         }
+    }
+
+    fn archive_file_name(&self) -> String {
+        self.archive
+            .as_ref()
+            .and_then(|i| i.path.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
     }
 
     // -------------------------------------------------------------------
@@ -914,123 +864,144 @@ impl App {
         let p = self.palette.clone();
         let mut keep = true;
         let mut extract = false;
-        let (closed, _) = dialog(ctx, "find", "Find Files", &p, 600.0, |ui| {
-            ui.horizontal(|ui| {
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.find.query)
-                        .hint_text("Find what:")
-                        .desired_width(380.0)
-                        .margin(egui::Margin::symmetric(8, 6)),
-                );
-                if !resp.has_focus() {
-                    resp.request_focus();
-                }
-                ui.checkbox(&mut self.find.case_sensitive, "Match case");
-            });
-            ui.add_space(6.0);
-            let query = self.find.query.trim().to_string();
-            let matches: Vec<usize> = if query.is_empty() {
-                Vec::new()
-            } else {
-                match &self.archive {
-                    Some(info) => {
-                        let q = if self.find.case_sensitive {
-                            query.clone()
-                        } else {
-                            query.to_lowercase()
-                        };
-                        info.entries
-                            .iter()
-                            .filter(|e| {
-                                let hay = if self.find.case_sensitive {
-                                    e.name.clone()
-                                } else {
-                                    e.name.to_lowercase()
-                                };
-                                hay.contains(&q)
-                            })
-                            .map(|e| e.index)
-                            .collect()
-                    }
-                    None => Vec::new(),
-                }
-            };
-            ui.label(
-                RichText::new(format!("{} match(es)", matches.len()))
-                    .size(11.0)
-                    .color(p.text_faint),
-            );
-            ui.add_space(4.0);
-            let mut reveal: Option<String> = None;
-            egui::ScrollArea::vertical()
-                .max_height(300.0)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let info = self.archive.clone();
-                    let Some(info) = info else { return };
-                    for idx in matches.iter().take(500) {
-                        if let Some(e) = info.entries.iter().find(|e| e.index == *idx) {
-                            let (rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 22.0),
-                                egui::Sense::click(),
-                            );
-                            if resp.hovered() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    egui::CornerRadius::same(5),
-                                    p.hover,
-                                );
-                            }
-                            ui.painter().text(
-                                egui::Pos2::new(rect.min.x + 6.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                &e.name,
-                                egui::FontId::proportional(11.5),
-                                p.text,
-                            );
-                            ui.painter().text(
-                                egui::Pos2::new(rect.max.x - 6.0, rect.center().y),
-                                egui::Align2::RIGHT_CENTER,
-                                format_size(e.size),
-                                egui::FontId::proportional(10.5),
-                                p.text_faint,
-                            );
-                            if resp.clicked() {
-                                reveal = Some(e.name.clone());
-                            }
-                        }
-                    }
+        let mut reveal: Option<String> = None;
+        let info = self.archive.clone();
+        let total = info.as_ref().map(|i| i.entries.iter().filter(|e| !e.is_dir).count()).unwrap_or(0);
+        let subtitle = format!("Search the {total} file name(s) in {}", self.archive_file_name());
+        let head = DialogHead::icon(Icon::Search).subtitle(&subtitle);
+        let mut matches: Vec<usize> = Vec::new();
+        let (closed, _) = dialog_with(ctx, "find", "Find Files", head, &p, 600.0, |ui| {
+            field(ui, &p, "File name contains", None, |ui| {
+                ui.horizontal(|ui| {
+                    let check_w = super::text_width(ui, "Match case", 13.5) + 34.0;
+                    let w = ui.available_width() - check_w - 12.0;
+                    let resp = text_input(ui, &p, &mut self.find.query, w, "e.g. report, .jpg, 2024");
+                    autofocus(ui, &resp);
+                    ui.add_space(4.0);
+                    super::check(ui, &mut self.find.case_sensitive, "Match case");
                 });
-            if let Some(name) = reveal {
-                let parent = name.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
-                self.navigate(parent);
-                self.selection.clear();
-                self.selection.insert(name);
-            }
-            dialog_footer(ui, &p, |ui| {
-                if ui
-                    .add_enabled(!self.selection.is_empty(), egui::Button::new("Extract"))
-                    .clicked()
-                {
-                    extract = true;
-                }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Close").clicked() {
-                    keep = false;
-                }
             });
+
+            // Live results: recomputed every frame from the query.
+            let query = self.find.query.trim().to_string();
+            if let (Some(info), false) = (&info, query.is_empty()) {
+                let q = if self.find.case_sensitive { query.clone() } else { query.to_lowercase() };
+                matches = info
+                    .entries
+                    .iter()
+                    .filter(|e| !e.is_dir)
+                    .filter(|e| {
+                        if self.find.case_sensitive {
+                            e.name.contains(&q)
+                        } else {
+                            e.name.to_lowercase().contains(&q)
+                        }
+                    })
+                    .map(|e| e.index)
+                    .collect();
+            }
+
+            ui.add_space(2.0);
+            let list_h = 260.0;
+            egui::Frame::new()
+                .fill(if p.dark { p.surface_sunken } else { p.surface_alt })
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if query.is_empty() || matches.is_empty() {
+                        let (title, sub) = if info.is_none() {
+                            ("No archive is open".to_string(), "Open an archive to search it.".to_string())
+                        } else if query.is_empty() {
+                            (
+                                "Start typing to search".to_string(),
+                                "Matching files appear here as you type.".to_string(),
+                            )
+                        } else {
+                            (
+                                format!("No files match \u{201c}{query}\u{201d}"),
+                                if self.find.case_sensitive {
+                                    "Check the spelling or turn off Match case.".to_string()
+                                } else {
+                                    "Check the spelling or try a shorter part of the name.".to_string()
+                                },
+                            )
+                        };
+                        find_empty_state(ui, &p, &title, &sub);
+                        return;
+                    }
+                    let Some(info) = &info else { return };
+                    egui::ScrollArea::vertical()
+                        .max_height(list_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            for idx in matches.iter().take(500) {
+                                let Some(e) = info.entries.iter().find(|e| e.index == *idx) else {
+                                    continue;
+                                };
+                                if find_row(ui, &p, &e.name, e.size, self.selection.contains(&e.name)).clicked() {
+                                    reveal = Some(e.name.clone());
+                                }
+                            }
+                            if matches.len() > 500 {
+                                ui.add_space(4.0);
+                                hint(ui, &p, &format!("Showing the first 500 of {} matches.", matches.len()));
+                            }
+                        });
+                });
+
+            let n = matches.len();
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
+                    let text = if query.is_empty() {
+                        "Click a result to show it in the list".to_string()
+                    } else {
+                        format!("{n} of {total} file(s) match")
+                    };
+                    ui.label(RichText::new(text).size(12.0).color(p.text_faint));
+                },
+                |ui| {
+                    ui.add_enabled_ui(n > 0, |ui| {
+                        let label = if n > 0 { format!("Extract {n}…") } else { "Extract…".to_string() };
+                        if primary_action(ui, &p, &label) {
+                            extract = true;
+                        }
+                    });
+                    if ghost_button(ui, &p, "Close").clicked() {
+                        keep = false;
+                    }
+                },
+            );
         });
+        if let Some(name) = reveal {
+            let parent = name.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+            self.navigate(parent);
+            self.selection.clear();
+            self.selection.insert(name);
+        }
         if closed || !keep {
             self.dialogs.find = false;
             self.find.active = false;
             self.find.query.clear();
         }
         if extract {
+            // Extract exactly the files that match.
+            if let Some(info) = &info {
+                self.selection = info
+                    .entries
+                    .iter()
+                    .filter(|e| matches.contains(&e.index))
+                    .map(|e| e.name.clone())
+                    .collect();
+            }
             self.dialogs.find = false;
             self.find.active = false;
-            let name = self.find.query.clone();
-            let _ = name;
-            self.open_extract_dialog(false);
+            self.find.query.clear();
+            self.open_extract_dialog(true);
         }
     }
 
@@ -1045,45 +1016,26 @@ impl App {
         let p = self.palette.clone();
         let mut keep = true;
         let mut save = false;
-        let (closed, _) = dialog(ctx, "sfx", "SFX (Self Extracting Archive) Settings", &p, 520.0, |ui| {
-            section_label(ui, &p, "SFX Title");
-            ui.add(
-                egui::TextEdit::singleline(&mut d.title)
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 5)),
-            );
-            ui.add_space(8.0);
-            section_label(ui, &p, "Path to extract");
-            ui.add(
-                egui::TextEdit::singleline(&mut d.target)
-                    .hint_text("Leave empty to ask the user")
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 5)),
-            );
-            ui.add_space(8.0);
-            section_label(ui, &p, "Run after extracting");
-            ui.add(
-                egui::TextEdit::singleline(&mut d.run)
-                    .hint_text("e.g. setup.exe")
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 5)),
-            );
-            ui.add_space(8.0);
-            section_label(ui, &p, "SFX Message");
-            ui.add(
-                egui::TextEdit::multiline(&mut d.message)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(8, 5)),
-            );
-            ui.add_space(6.0);
-            ui.checkbox(&mut d.autoclose, "Close the SFX window after extracting");
+        let head = DialogHead::icon(Icon::Archive).subtitle("Used when you create a self-extracting .exe");
+        let (closed, _) = dialog_with(ctx, "sfx", "Self-Extracting Archive", head, &p, 520.0, |ui| {
+            field(ui, &p, "Window title", None, |ui| {
+                text_input(ui, &p, &mut d.title, f32::INFINITY, "SuperZip SFX");
+            });
+            field(ui, &p, "Extract to", Some("Leave empty to let the user choose a folder."), |ui| {
+                text_input(ui, &p, &mut d.target, f32::INFINITY, "e.g. %TEMP%\\MyApp");
+            });
+            field(ui, &p, "Run after extracting", None, |ui| {
+                text_input(ui, &p, &mut d.run, f32::INFINITY, "e.g. setup.exe");
+            });
+            field(ui, &p, "Message", None, |ui| {
+                text_area(ui, &p, &mut d.message, 3, "Shown before extraction starts");
+            });
+            super::check(ui, &mut d.autoclose, "Close the SFX window after extracting");
             dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Save Settings").clicked() {
+                if primary_action(ui, &p, "Save") {
                     save = true;
                 }
-                ui.add_space(8.0);
-                if ghost_button(ui, &p, "Close").clicked() {
+                if ghost_button(ui, &p, "Cancel").clicked() {
                     keep = false;
                 }
             });
@@ -1115,88 +1067,327 @@ impl App {
         }
         let p = self.palette.clone();
         let mut keep = true;
-        let (closed, _) = dialog(ctx, "about", "About SuperZip", &p, 520.0, |ui| {
+        let mut copy = false;
+        let mut open_cfg = false;
+        let version_line = format!("{} {} ({})", crate::APP_NAME, crate::APP_VERSION, build_target());
+        let (closed, _) = super::dialog(ctx, "about", "About", &p, 500.0, |ui| {
+            // Identity
             ui.horizontal(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(Vec2::new(56.0, 56.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, egui::CornerRadius::same(14), p.accent_soft);
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(60.0), egui::Sense::hover());
+                let r = egui::CornerRadius::same(16);
+                ui.painter().rect_filled(rect, r, p.accent);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y)),
+                    egui::CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 },
+                    egui::Color32::from_white_alpha(18),
+                );
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "SZ",
-                    egui::FontId::proportional(20.0),
-                    p.accent,
+                    egui::FontId::proportional(23.0),
+                    p.accent_text,
                 );
-                ui.add_space(12.0);
+                ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(crate::APP_NAME)
-                            .size(19.0)
-                            .strong()
-                            .color(p.text),
-                    );
-                    ui.label(
-                        RichText::new(format!("Version {} · {}", crate::APP_VERSION, build_target()))
-                            .size(11.5)
-                            .color(p.text_muted),
-                    );
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(crate::APP_NAME).size(21.0).strong().color(p.text));
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Version {}", crate::APP_VERSION))
+                                .size(12.5)
+                                .color(p.text_muted),
+                        );
+                        super::chip(ui, &p, &build_target());
+                    });
                 });
             });
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(
-                    "A fast, native archive manager with a modern interface. \
-                     Reads ZIP, ZIPX, 7z, RAR, TAR, GZ, BZ2, XZ, ZST, LZH, CAB and ISO; \
-                     writes ZIP, ZIPX, 7z and the whole TAR family.",
-                )
-                .size(11.5)
-                .color(p.text_muted),
-            );
-            ui.add_space(12.0);
-            section_label(ui, &p, "Implemented features");
-            ui.add_space(6.0);
-            let features = [
-                "ZIP / ZIPX / 7z creation",
-                "AES-256 & ZipCrypto",
-                "Split volumes",
-                "Self-extracting EXE",
-                "Archive editing",
-                "Password manager",
-                "Password recovery",
-                "ZIP repair",
-                "AMSI malware scan",
-                "Dark & light themes",
-            ];
+            ui.add_space(2.0);
+            lead(ui, &p, "A fast, native archive manager for Windows with a modern interface.");
+            ui.add_space(2.0);
+            card(ui, &p, |ui| {
+                kv_row(ui, &p, "Opens", "ZIP, ZIPX, 7z, RAR, TAR, GZ, BZ2, XZ, ZST, LZH, CAB, ISO");
+                kv_row(ui, &p, "Creates", "ZIP, ZIPX, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST");
+                kv_row(ui, &p, "License", "MIT");
+            });
+            ui.add_space(2.0);
+            super::section_label(ui, &p, "Highlights");
             ui.horizontal_wrapped(|ui| {
-                for f in features {
-                    egui::Frame::new()
-                        .fill(p.surface_alt)
-                        .stroke(Stroke::new(1.0_f32, p.border))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(f).size(10.5).color(p.text_muted));
-                        });
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for f in [
+                    "AES-256 & ZipCrypto",
+                    "Split volumes",
+                    "Self-extracting EXE",
+                    "Edit archives in place",
+                    "Password manager",
+                    "Password recovery",
+                    "ZIP repair",
+                    "AMSI malware scan",
+                    "Light & dark themes",
+                ] {
+                    super::chip(ui, &p, f);
                 }
             });
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new(
-                    "RAR creation and ALZ/EGG/ZPAQ reading are not implemented; \
-                     the proprietary formats are read through their public decoders where available.",
-                )
-                .size(10.5)
-                .color(p.text_faint),
+            ui.add_space(2.0);
+            hint(ui, &p, "Not supported: creating RAR archives, and opening ALZ, EGG or ZPAQ.");
+            dialog_footer_split(
+                ui,
+                &p,
+                |ui| {
+                    if ghost_button(ui, &p, "Copy version info")
+                        .on_hover_text(&version_line)
+                        .clicked()
+                    {
+                        copy = true;
+                    }
+                    if ghost_button(ui, &p, "Settings folder")
+                        .on_hover_text("Open the folder that holds settings and language files")
+                        .clicked()
+                    {
+                        open_cfg = true;
+                    }
+                },
+                |ui| {
+                    if primary_action(ui, &p, "Close") {
+                        keep = false;
+                    }
+                },
             );
-            dialog_footer(ui, &p, |ui| {
-                if primary_button(ui, &p, "Close").clicked() {
-                    keep = false;
-                }
-            });
         });
+        if copy {
+            ctx.copy_text(version_line);
+            self.toast("Version info copied", false);
+        }
+        if open_cfg {
+            let dir = crate::settings::Settings::config_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::app::open_in_explorer(&dir);
+        }
         if closed || !keep {
             self.dialogs.about = false;
+        }
+    }
+}
+
+/// Compact empty state for the Find results box.
+fn find_empty_state(ui: &mut egui::Ui, p: &crate::theme::Palette, title: &str, sub: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 116.0), egui::Sense::hover());
+    let c = rect.center();
+    let ring = egui::Rect::from_center_size(egui::pos2(c.x, c.y - 24.0), Vec2::splat(34.0));
+    ui.painter().circle_filled(ring.center(), 17.0, super::anim::with_alpha(p.accent, if p.dark { 0.14 } else { 0.09 }));
+    super::icons::paint(ui, ring.shrink(9.0), Icon::Search, p.accent, p.surface, 1.6);
+    ui.painter().text(
+        egui::pos2(c.x, c.y + 10.0),
+        egui::Align2::CENTER_CENTER,
+        super::ellipsize(ui, title, 13.5, rect.width() - 24.0),
+        egui::FontId::proportional(13.5),
+        p.text,
+    );
+    ui.painter().text(
+        egui::pos2(c.x, c.y + 30.0),
+        egui::Align2::CENTER_CENTER,
+        sub,
+        egui::FontId::proportional(12.0),
+        p.text_faint,
+    );
+}
+
+/// One Find result: type chip, file name, folder and size.
+fn find_row(ui: &mut egui::Ui, p: &crate::theme::Palette, path: &str, size: u64, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), egui::Sense::click());
+    let t = super::anim::hover_t(ui.ctx(), resp.id.with("hov"), resp.hovered());
+    let fill = if selected {
+        p.selection
+    } else {
+        super::anim::with_alpha(p.hover, t)
+    };
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(7), fill);
+    let (folder, name) = match path.rsplit_once(['/', '\\']) {
+        Some((f, n)) => (f, n),
+        None => ("", path),
+    };
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let chip = egui::Rect::from_center_size(egui::pos2(rect.min.x + 18.0, rect.center().y), Vec2::new(22.0, 16.0));
+    super::paint_type_chip(ui, chip, &ext, false, p);
+    let size_text = format_size(size);
+    let size_w = super::text_width(ui, &size_text, 11.5) + 12.0;
+    let x = rect.min.x + 38.0;
+    let avail = rect.max.x - size_w - x - 8.0;
+    let name_shown = super::ellipsize(ui, name, 13.0, avail * 0.65);
+    let name_w = super::text_width(ui, &name_shown, 13.0);
+    ui.painter().text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &name_shown,
+        egui::FontId::proportional(13.0),
+        p.text,
+    );
+    if !folder.is_empty() {
+        ui.painter().text(
+            egui::pos2(x + name_w + 8.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            super::ellipsize(ui, folder, 11.5, avail - name_w - 8.0),
+            egui::FontId::proportional(11.5),
+            p.text_faint,
+        );
+    }
+    ui.painter().text(
+        egui::pos2(rect.max.x - 10.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        size_text,
+        egui::FontId::proportional(11.5),
+        p.text_faint,
+    );
+    super::focus_ring(ui, &resp, rect);
+    resp.on_hover_text(path)
+}
+
+impl App {
+    /// Development helper behind `SUPERZIP_OPEN_DIALOG`: opens one dialog
+    /// at startup so every dialog can be screenshotted without clicking.
+    /// Names: extract, create, create-more, password, password-new, dupe,
+    /// rename, rename-error, drop, confirm, confirm-close, settings[:tab], passman,
+    /// passman-master, passman-edit, about, find, find:<query>, comment,
+    /// sfx, recover, repair, progress.
+    pub fn debug_open_dialog(&mut self, which: &str) {
+        let (name, arg) = which.split_once(':').unwrap_or((which, ""));
+        match name {
+            "extract" => self.open_extract_dialog(false),
+            "create" | "create-more" => {
+                if self.dialogs.create.is_none() {
+                    // Avoid the native picker in automated runs.
+                    if let Some(parent) = self.archive.as_ref().and_then(|i| i.path.parent()) {
+                        self.open_create_dialog(vec![parent.to_path_buf()]);
+                    } else if let Ok(dir) = std::env::current_dir() {
+                        self.open_create_dialog(vec![dir]);
+                    }
+                }
+                if name == "create-more" {
+                    if let Some(d) = self.dialogs.create.as_mut() {
+                        d.advanced = true;
+                    }
+                }
+            }
+            "settings" => {
+                self.dialogs.settings = true;
+                self.settings_tab = arg.parse().unwrap_or(0);
+            }
+            "passman" | "passman-edit" => {
+                self.open_passman();
+                if let Some(d) = self.dialogs.passman.as_mut() {
+                    if d.entries.is_empty() && name == "passman-edit" {
+                        for (n, pw) in [("Work files", "hunter22"), ("", "s3cret-archive")] {
+                            d.entries.push(crate::passman::PasswordEntry {
+                                display: n.into(),
+                                password: pw.into(),
+                            });
+                        }
+                        d.edit_index = Some(0);
+                        d.edit_password = "hunter22".into();
+                        d.edit_display = "Work files".into();
+                    }
+                }
+            }
+            "passman-master" => {
+                self.open_passman();
+                if let Some(d) = self.dialogs.passman.as_mut() {
+                    d.needs_master = true;
+                    d.unlocked = false;
+                    d.master_error = Some("Invalid master password".into());
+                }
+            }
+            "about" => self.dialogs.about = true,
+            "find" => {
+                self.dialogs.find = true;
+                self.find.active = true;
+                self.find.query = arg.to_string();
+            }
+            "comment" => self.open_comment_dialog(),
+            "sfx" => self.open_sfx_dialog(),
+            "recover" => self.open_recover_dialog(),
+            "repair" => self.open_repair_dialog(),
+            "password" | "password-new" => {
+                let new = name == "password-new";
+                self.dialogs.password = Some(PasswordDlg {
+                    title: if new { "Set Master Password" } else { "Enter Password" }.into(),
+                    description: if new {
+                        "Enter a master password for the password manager. At least 8 characters are recommended."
+                    } else {
+                        "This archive is encrypted. Enter the password to continue."
+                    }
+                    .into(),
+                    value: String::new(),
+                    confirm: String::new(),
+                    show: false,
+                    ask_confirm: new,
+                    apply_all: false,
+                    request: if new {
+                        crate::app::PasswordRequest::MasterNew
+                    } else {
+                        crate::app::PasswordRequest::Extract
+                    },
+                    error: if arg.is_empty() { None } else { Some(arg.to_string()) },
+                });
+            }
+            "dupe" => {
+                self.dialogs.duplicate = Some(DuplicateDlg {
+                    conflicts: 3,
+                    policy: OverwritePolicy::Overwrite,
+                    apply_all: true,
+                    plan: ExtractPlan {
+                        dest: std::env::temp_dir(),
+                        all: true,
+                        names: Default::default(),
+                        overwrite: OverwritePolicy::Ask,
+                        flat: false,
+                        password: None,
+                        delete_after: false,
+                    },
+                });
+            }
+            "rename" | "rename-error" => {
+                self.dialogs.rename = Some(RenameDlg {
+                    from: "docs/report-final.pdf".into(),
+                    to: "report-final.pdf".into(),
+                    error: (name == "rename-error")
+                        .then(|| "A file with the same name already exists".into()),
+                });
+            }
+            "drop" => {
+                self.dialogs.drop = Some(DropDlg {
+                    paths: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+                });
+            }
+            "confirm" => {
+                self.confirm = Some(crate::app::Confirm {
+                    title: "Delete Files".into(),
+                    message: "Do you want to delete the 3 selected item(s) from the archive? This cannot be undone.".into(),
+                    // Empty list: confirming in a test run deletes nothing.
+                    action: crate::app::ConfirmAction::DeleteEntries(Vec::new()),
+                });
+            }
+            "confirm-close" => {
+                self.confirm = Some(crate::app::Confirm {
+                    title: "Close Archive".into(),
+                    message: "Do you want to close the current archive?".into(),
+                    action: crate::app::ConfirmAction::CloseArchive,
+                });
+            }
+            "progress" => {
+                self.start_job(crate::app::JobKind::Repair, "Extracting", |job| {
+                    job.set_totals(120, 480 * 1024 * 1024);
+                    job.file_started("photos/2024/holiday/IMG_2041.jpg", 0);
+                    for _ in 0..47 {
+                        job.file_done();
+                    }
+                    job.add_bytes(205 * 1024 * 1024);
+                    loop {
+                        job.check()?;
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -1215,5 +1406,3 @@ fn build_target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-#[allow(dead_code)]
-fn unused(_p: PasswordDlg, _d: DuplicateDlg, _d2: DropDlg, _r: RenameDlg, _c: CreateDlg) {}

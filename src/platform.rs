@@ -89,6 +89,12 @@ pub fn apply_title_bar(dark: bool, caption: Option<(u8, u8, u8)>) {
     }
 }
 
+/// SuperZip's main window (the first visible top-level window we own).
+#[cfg(windows)]
+pub fn main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
+    find_main_window()
+}
+
 #[cfg(windows)]
 fn find_main_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -147,5 +153,26 @@ pub fn move_to_recycle_bin(path: &std::path::Path) -> bool {
     {
         let _ = path;
         false
+    }
+}
+
+/// False when Windows "Animation effects" is turned off (Settings >
+/// Accessibility > Visual effects); SuperZip then drops movement.
+pub fn system_animations_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+        };
+        let mut on: i32 = 1;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes a BOOL into `on`.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut _, 0)
+        };
+        ok == 0 || on != 0
+    }
+    #[cfg(not(windows))]
+    {
+        true
     }
 }

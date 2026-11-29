@@ -156,7 +156,46 @@ sz rn photos.zip "old/name.jpg" "new/name.jpg"
 | SFX (EXE) | ✅ | ✅ | ZIP payload + `superzip-sfx.exe` stub, custom title / message / run command |
 | ALZ, EGG, ZPAQ | ❌ | ❌ | recognised, but not supported yet |
 
-Not implemented yet: Zopfli compression and an auto-updater.
+Not implemented yet: Zopfli compression and an auto-updater. See the
+[Roadmap](#roadmap).
+
+## Roadmap
+
+Planned work and ideas. Contributions are welcome. Open an issue first for
+anything large, so we can agree on the approach.
+
+**Translations**
+- [ ] Ship bundled `.lang` files for common languages (Indonesian, Chinese,
+      Japanese, Korean, Spanish, German, French, Portuguese, Russian, …)
+- [ ] Translation template: a generated `English.lang` listing every
+      interface string, so translators know what to translate
+- [ ] Apply a new language without restarting
+- [ ] Right-to-left layout for Arabic, Hebrew and Farsi
+
+**Formats**
+- [ ] Open ALZ and EGG archives
+- [ ] Open ZPAQ archives
+- [ ] Create LZH archives
+- [ ] Rock Ridge extensions for ISO (long names, permissions)
+- [ ] Offer PPMd, LZ4 and Brotli when creating 7z archives
+- [ ] Zopfli for maximum-compression ZIP
+
+**Archive operations**
+- [ ] Add, delete and rename entries in 7z and TAR archives (ZIP only today)
+- [ ] Edit split ZIP archives (single-volume only today)
+- [ ] Password recovery for 7z and RAR (ZIP only today)
+- [ ] Dictionary and mask attacks in password recovery
+
+**Windows integration**
+- [ ] Windows 11 modern context menu (top level, not under "Show more options")
+- [ ] Auto-updater that checks GitHub Releases
+- [ ] ARM64 build
+- [ ] Code-signed installer, to avoid SmartScreen warnings
+- [ ] Publish to winget and Scoop
+
+**Project**
+- [ ] Run `cargo fmt` over the codebase and enforce `fmt` / `clippy` in CI
+- [ ] More round-trip tests against archives made by other tools
 
 ## Configuration
 

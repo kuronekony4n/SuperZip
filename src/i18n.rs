@@ -1,10 +1,9 @@
 //! Minimal translation layer.
 //!
 //! Strings are keyed by their English text, so a missing translation simply
-//! falls back to English. Translation files use the same `KEY = VALUE` format
-//! as old superzip `.lang` files (`[SECTION]` headers and `[br]` line breaks are
-//! understood), which means an existing old superzip language file can be dropped
-//! into `langs/` and used as-is for the strings it shares with SuperZip.
+//! falls back to English. Translation files are plain `KEY = VALUE` `.lang`
+//! files (`[SECTION]` headers are skipped and `[br]` becomes a line break),
+//! read from the `langs` folder inside the configuration folder.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

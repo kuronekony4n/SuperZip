@@ -1103,7 +1103,7 @@ impl App {
             card(ui, &p, |ui| {
                 kv_row(ui, &p, "Opens", "ZIP, ZIPX, 7z, RAR, TAR, GZ, BZ2, XZ, ZST, LZH, CAB, ISO");
                 kv_row(ui, &p, "Creates", "ZIP, ZIPX, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST");
-                kv_row(ui, &p, "License", "MIT");
+                kv_row(ui, &p, "License", "GPL-3.0-or-later");
             });
             ui.add_space(2.0);
             super::section_label(ui, &p, "Highlights");

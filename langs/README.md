@@ -1,36 +1,43 @@
 # Language files
 
-SuperZip reads the same `.lang` format old superzip ships, so existing translations
-can be dropped in without conversion.
+SuperZip's interface can be translated with plain-text `.lang` files. English
+is built in. Any other language is a `.lang` file you drop into the `langs`
+folder.
 
-## Using an existing old superzip translation
+## Installing a translation
 
-1. Create a `langs` folder next to `superzip.exe`.
-2. Copy any `*.lang` file from `C:\Program Files\old superzip\langs` into it.
-3. Restart SuperZip and pick the language in **Options → Settings → Language**.
+1. In SuperZip, open **Settings → Language** and click **Open the langs
+   folder**. This is `%APPDATA%\SuperZip\langs`, or `langs` next to
+   `superzip.exe` in portable mode.
+2. Copy `<Language>.lang` into it, for example `German.lang`.
+3. Pick the language in **Settings → Language** and restart SuperZip.
 
-SuperZip loads the file whose base name matches the selected language; the
-interface falls back to English for any key the file does not define.
+Any string a file does not translate falls back to English.
 
 ## Format
 
 ```
-[My Language]              ; optional section / metadata line
-&File = File
-Open = Open
-Extract = Extract
-Extract to "{0}" = Extract to "{0}"
+[German]
+Open = Öffnen
+Extract = Entpacken
+Add to archive with SuperZip... = Mit SuperZip zum Archiv hinzufügen...
+Restart SuperZip to apply a new language. = SuperZip neu starten, um die Sprache zu übernehmen.
 ```
 
-* One `key = value` per line, `;` or `#` starts a comment.
-* The **key is the English string**. Lookups are done with the English UI text,
-  so `Open = 打开` is enough to translate the Open button everywhere.
-* Keys may contain spaces and punctuation (they are matched verbatim).
-* `{0}`, `{1}` … are positional placeholders substituted at runtime.
-* Files are read as UTF-8; a UTF-8 BOM is accepted.
+* One `key = value` per line, split at the first `=`.
+* **The key is the English text** shown in the interface. Keys are matched
+  case-insensitively, and may contain spaces and punctuation.
+* Lines starting with `;` are comments. Lines starting with `[` (section
+  headers) are skipped.
+* `[br]` in a value becomes a line break.
+* Files are read as UTF-8.
 
-## Adding a new language
+## Writing a new translation
 
-Create `langs\<Language>.lang` (for example `langs\Klingon.lang`) with the lines
-you want to override. Unknown keys are ignored, so a partial file is valid and
-useful — translate what matters to you first.
+Create `langs\<Language>.lang` and add lines for the strings you want to
+translate. Partial files work, and unknown keys are ignored, so you can start
+with the strings you see most often. The file name, without `.lang`, is the
+name shown in the language list.
+
+Translations are welcome as pull requests. Put the file in this `langs`
+folder of the repository.

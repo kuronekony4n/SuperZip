@@ -1,7 +1,12 @@
+# Launches superzip.exe, waits, and saves a PNG of its client area.
+# Used to refresh the screenshots in docs/img.
+#
+#   .\tools\capture-screenshot.ps1 -Arg sample.zip -Out docs\img\main-dark.png
+
 param(
-    [string]$Exe = "E:\Coding\REA\SuperZip\target\release\superzip.exe",
+    [string]$Exe = (Join-Path $PSScriptRoot "..\target\release\superzip.exe"),
     [string]$Arg = "",
-    [string]$Out = "E:\Coding\REA\SuperZip\_shots\shot.png",
+    [string]$Out = (Join-Path $PSScriptRoot "..\_shots\shot.png"),
     [int]$WaitMs = 3500,
     [int]$Width = 0,
     [int]$Height = 0

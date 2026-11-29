@@ -102,7 +102,7 @@ pub trait ReadSeek: Read + Seek {}
 impl<T: Read + Seek> ReadSeek for T {}
 
 /// Ordered volume list for an archive path, following the naming rules used by
-/// old superzip, 7-Zip and WinRAR.
+/// common archivers such as 7-Zip and WinRAR.
 pub fn volume_list(path: &Path) -> Vec<PathBuf> {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
         return vec![path.to_path_buf()];

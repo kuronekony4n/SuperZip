@@ -1,12 +1,13 @@
 # SuperZip
 
-A native Windows archiver written in Rust — a drop-in alternative to old superzip with
-the same file-format coverage, the same console-style workflow, and a modern
-light/dark interface.
+A fast, native archive manager for Windows, written in Rust. One small
+download gives you a modern light/dark archiver, an Explorer context menu,
+and a scriptable command-line tool.
 
-* **GUI**: `superzip.exe` (egui/eframe, no runtime dependencies, single window)
-* **CLI**: `sz.exe` — command-compatible with old superzip's `bz.exe`
-* **SFX stub**: `superzip-sfx.exe` — used to build self-extracting archives
+* **GUI**: `superzip.exe` (egui/eframe, single window, no runtime dependencies)
+* **CLI**: `sz.exe` (single-letter commands with `-switch:value` options)
+* **SFX stub**: `superzip-sfx.exe`, used to build self-extracting archives
+* **Installer**: `SuperZip-Setup-<version>.exe`, a per-user setup (no admin rights)
 
 ![SuperZip, dark theme](docs/img/main-dark.png)
 
@@ -22,75 +23,111 @@ light/dark interface.
 
 ## Highlights
 
-* **Formats** — read: ZIP/ZIPX, 7z, RAR4/RAR5, TAR (+ gz/bz2/xz/zstd variants),
-  GZ, BZ2, XZ, ZST, LZH, CAB, ISO. Write: ZIP, ZIPX, 7z, TAR, TGZ, TBZ2, TXZ,
-  TZST, GZ, BZ2, XZ, ZST and SFX.
-* **Encryption** — AES-256 and AES-128 (WinZip format), legacy ZipCrypto, and
-  7z AES-256 including header encryption, so file *names* stay hidden.
-* **Split volumes** — ZIP style (`name.z01 … name.zip`) and 7z style
-  (`name.7z.001 …`). Volumes are read as one stream.
-* **Edit without repacking** — add, delete and rename entries inside a ZIP
-  (raw copy, so untouched data is never re-compressed), rewrite the archive
-  comment, or repair a damaged ZIP by rebuilding the central directory from
-  the local headers.
-* **Password manager** — Argon2id + AES-256-GCM vault (`vault.dat`), plus a
-  ZIP password recovery dialog that runs a keyspace search in parallel.
-* **Preview** — text, images, hex, and archive comments, without extracting.
-* **Everything else you expect** — drag & drop, recent files, explorer-style
-  folder tree, find, test, sortable columns, 14 file-name code pages, drop-in
-  old superzip `.lang` files, and AMSI malware scanning before extraction.
+* **Formats**: open ZIP/ZIPX, 7z, RAR4/RAR5, TAR (+ gz/bz2/xz/zstd), GZ, BZ2,
+  XZ, ZST, LZH, CAB and ISO. Create ZIP, ZIPX, 7z, TAR, TGZ, TBZ2, TXZ, TZST,
+  GZ, BZ2, XZ, ZST and self-extracting EXE. See [Formats](#formats).
+* **Encryption**: AES-256 and AES-128 (WinZip format), legacy ZipCrypto, and
+  7z AES-256 with header encryption, so file *names* stay hidden.
+* **Split volumes**: ZIP style (`name.z01 … name.zip`) and 7z style
+  (`name.7z.001 …`). A volume set is read as one stream.
+* **Edit without repacking**: add, delete and rename entries inside a ZIP
+  (untouched data is raw-copied, never re-compressed), edit the archive
+  comment, or repair a damaged ZIP by rebuilding its central directory.
+* **Password manager**: an Argon2id + AES-256-GCM vault, plus a ZIP password
+  recovery tool that searches the keyspace on all cores.
+* **Preview without extracting**: text, rendered Markdown, images, audio, hex
+  and archive comments.
+* **Explorer-style browsing**: details and icon views with Ctrl+wheel zoom,
+  folder tree, back/forward/up, editable path bar, marquee selection, real
+  shell file icons, and drag & drop in and out.
+* **Windows integration**: context menu ("Add to archive", "Extract here", …),
+  file associations, Start menu shortcut, `sz` on `PATH`, and AMSI malware
+  scanning before extraction.
+* **Everything else**: recent files, find, test, sortable and resizable
+  columns, 14 file-name code pages for legacy ZIPs, `.lang` translations, and a
+  portable mode.
 
 ## Requirements
 
-Windows 10 or 11 (x64). Nothing else: the binaries are statically linked apart
-from the system DLLs.
+Windows 10 or 11 (x64). The binaries are statically linked apart from system
+DLLs.
 
 ## Install
 
-```powershell
-# Build once (needs the Rust toolchain pinned by rust-toolchain.toml)
-.\build.ps1 -Release
+### From a release
 
-# Copy the three binaries somewhere on PATH and register file types
-.\build.ps1 -Install
+Run `SuperZip-Setup-<version>.exe`. It installs for the current user into
+`%LOCALAPPDATA%\Programs\SuperZip`, so no administrator rights are needed. You
+can choose file associations, the context menu, a desktop shortcut and adding
+`sz` to `PATH`. Uninstall from **Settings → Apps → Installed apps**.
+
+For a silent install:
+
+```powershell
+.\SuperZip-Setup-1.0.0.exe --silent
 ```
 
-`build.ps1 -Install` copies `superzip.exe`, `sz.exe` and `superzip-sfx.exe` to
-`%LOCALAPPDATA%\Programs\SuperZip`, adds that folder to the user `PATH`, and
-associates the supported extensions so the "Open with" menu points at SuperZip.
+Silent install options: `--dir <folder>`, `--desktop`, `--no-associate`,
+`--no-context-menu`, `--no-path`.
+
+### From source
+
+You need [rustup](https://rustup.rs/). The toolchain version is pinned in
+`rust-toolchain.toml`, and rustup installs it on first build.
+
+```powershell
+.\build.ps1 -Release          # build target\release\*.exe
+.\build.ps1 -Release -Test    # build and run the unit tests
+.\build.ps1 -Install          # build, then install for the current user
+.\build.ps1 -Package          # build dist\SuperZip-Setup-<version>.exe
+```
+
+Plain `cargo build --release` and `cargo test` work too.
+
+### Releasing
+
+Releases are built by GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)).
+Bump `version` in `Cargo.toml`, commit, then push a matching tag:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The workflow runs the tests, builds `SuperZip-Setup-<version>.exe` and a
+portable zip, and publishes them with SHA-256 checksums as a GitHub Release.
+The release fails if the tag doesn't match the version in `Cargo.toml`.
 
 ## Command line
-
-`sz.exe` accepts the same commands and switches as old superzip's `bz.exe`:
 
 ```
 sz <command> [<switches>...] <archive> [<files>...] [<path_to_extract>]
 
 Commands
   a   Add files to archive
-  x   eXtract with full path
+  x   eXtract with full paths
   t   Test integrity
   d   Delete files from archive
   c   Create new archive (overwrites)
   e   Extract without directory names
   l   List contents
   v   Verbosely list contents
-  rn  Rename a file inside the archive
+  rn  Rename a file inside the archive (rn <archive> <old> <new>)
 
 Switches
-  -l:<0..9>      Compression level (0 = store, 5 = default, 9 = maximal)
-  -r / -r-       Recurse subdirectories
-  -aoa -aos -aou Overwrite all / skip / auto-rename
-  -sfx           Create a self-extracting .exe
+  -              Stop switch scanning
+  -l:<0..9>      Compression level (0 = store, 5 = default, 9 = maximum)
+  -r / -r-       Recurse subdirectories / don't (default)
+  -aoa -aos -aou Overwrite all / skip existing / auto-rename
+  -sfx[:name]    Create a self-extracting .exe
   -p:<password>  Set password
   -o:<dir>       Target folder
   -y             Assume yes for all prompts
-  -fmt:<fmt>     zip, zipx, exe, tar, tgz, tbz, txz, 7z, gz, bz2, xz, zst, lzh
-  -v:<size>      Volume size (500k, 100MB, …)
-  -target:auto   Extract to the target path
-  -target:name   Extract into an "archive-name" folder
-  -cp:<codepage> File-name code page for legacy ZIPs
-  -e             (with x) extract without directory names
+  -fmt:<fmt>     zip, zipx, 7z, tar, tgz, tbz, txz, tzst, gz, bz2, xz, zst
+  -v:<size>      Volume size (1000000, 1440k, 100MB, …)
+  -target:auto   Extract to the target path smartly
+  -target:name   Extract into an archive-name folder
+  -cp:<codepage> File-name code page for legacy ZIPs (auto, 936, 932, 1252, …)
 ```
 
 Examples:
@@ -103,48 +140,89 @@ sz t -p:secret photos.zip
 sz rn photos.zip "old/name.jpg" "new/name.jpg"
 ```
 
-## Feature parity with old superzip
+## Formats
 
-The full matrix — including the few deliberate gaps — is in
-[docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md). Short version:
+| Format | Open / extract | Create | Notes |
+| --- | --- | --- | --- |
+| ZIP | ✅ | ✅ | edit in place, AES, ZipCrypto, ZIP64, comments, split volumes |
+| ZIPX | ✅ | ✅ | AES-256 with LZMA / BZip2 / Deflate64 / Zstd members |
+| 7z | ✅ | ✅ | AES-256, header encryption, split volumes; reads PPMd / LZ4 / Brotli, writes LZMA2 |
+| TAR, TGZ, TBZ2, TXZ, TZST | ✅ | ✅ | |
+| GZ, BZ2, XZ, ZST | ✅ | ✅ | single file; original name restored from the header |
+| RAR4 / RAR5 | ✅ | ❌ | multi-volume supported; there is no free RAR encoder |
+| LZH / LHA | ✅ | ❌ | |
+| CAB | ✅ | ❌ | MSZIP, Quantum, LZX |
+| ISO | ✅ | ❌ | ISO 9660 + Joliet; Rock Ridge is not parsed |
+| SFX (EXE) | ✅ | ✅ | ZIP payload + `superzip-sfx.exe` stub, custom title / message / run command |
+| ALZ, EGG, ZPAQ | ❌ | ❌ | recognised, but not supported yet |
 
-| Area | Status |
-| --- | --- |
-| ZIP / ZIPX / 7z / TAR / GZ / BZ2 / XZ / ZST / LZH create + extract | ✅ |
-| RAR4 / RAR5 read + extract | ✅ (read-only; RAR has no free encoder) |
-| CAB / ISO read | ✅ |
-| AES-128/256, ZipCrypto, 7z AES + header encryption | ✅ |
-| Split volumes, SFX, archive comments, repair, password recovery | ✅ |
-| `bz.exe`-compatible console tool | ✅ |
-| 48 `.lang` files, 14 code pages | ✅ |
-| ALZ / EGG / ZPAQ, shell extension, updater, Zopfli | ❌ see the matrix |
+Not implemented yet: Zopfli compression and an auto-updater.
 
-## Layout
+## Configuration
+
+* Settings are stored in `%APPDATA%\SuperZip\settings.json`. Put a
+  `superzip.ini` file next to `superzip.exe` to switch to portable mode, which
+  keeps everything in the executable's folder.
+* Interface translations are `.lang` files in the `langs` folder inside the
+  configuration folder. See [langs/README.md](langs/README.md).
+
+## Security notes
+
+* Password-manager vaults use Argon2id (64 MiB, 3 passes) and AES-256-GCM.
+* Extraction rejects `..` components, drive letters, Windows device names and
+  reserved characters, and uses `\\?\` paths for names longer than 260
+  characters.
+* With **Check malware before extraction** turned on, the archive is scanned
+  through the Windows Antimalware Scan Interface (AMSI) before anything is
+  extracted.
+
+## Project layout
 
 ```
 src/
   engine/        archive backends (zip, 7z, tar, stream, rar, cab, lzh, iso)
-                 plus volume concatenation, repair, password recovery
-  ui/            the egui interface: main window, dialogs, settings, icons
+                 plus volume reader, repair and password recovery
+  ui/            egui interface: main window, dialogs, settings, password manager
+  installer/     per-user setup: registry, shortcuts, setup window
   app.rs         application state and command handling
   model.rs       entries, folder tree, sorting, formatting helpers
-  settings.rs    persisted settings (portable superzip.ini or %APPDATA%)
+  preview.rs     preview loader (text, images, audio, hex)
+  markdown.rs    Markdown parser for the preview pane
+  settings.rs    persisted settings and portable mode
   theme.rs       palettes, typography, fonts
   platform.rs    Windows integration: system theme, title bar, Recycle Bin
-  bin/           superzip (GUI), sz (CLI), superzip-sfx (SFX stub)
+  bin/           superzip (GUI), sz (CLI), superzip-sfx (SFX stub), superzip-setup
+tests/           headless UI, theme, setup and Markdown tests
+tools/           screenshot helper for docs/img
 ```
 
-The archive engine is metadata-first: opening a file only parses headers, and
-each operation re-opens the file with a fresh reader, which keeps memory flat on
-multi-gigabyte archives while the UI stays responsive — work runs on a worker
-thread that reports progress through atomics.
+The engine reads metadata first: opening an archive only parses headers, and
+each operation opens the file again with a fresh reader. Memory use stays flat
+on multi-gigabyte archives. Work runs on a worker thread that reports progress
+through atomics, so the UI stays responsive.
 
-## Notes
+## License
 
-* Settings live in `%APPDATA%\SuperZip\settings.json`; drop a `superzip.ini` next
-  to the executable to switch to portable mode.
-* Password-manager vaults use Argon2id (64 MiB, 3 passes) and AES-256-GCM.
-* Extraction refuses `..` components, drive letters, Windows device names and
-  reserved characters, and uses `\\?\` paths for names longer than 260 characters.
-* RAR creation is intentionally not implemented: the only free encoders are
-  proprietary and licence-encumbered.
+SuperZip is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE) for the full text.
+
+SuperZip is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.
+
+### Additional permission for UnRAR
+
+RAR extraction uses the [`unrar`](https://crates.io/crates/unrar) crate, which
+bundles RARLAB's UnRAR source code. UnRAR is distributed under its own
+freeware license, which is not GPL-compatible. As an additional permission
+under section 7 of the GNU GPL version 3:
+
+> If you modify this Program, or any covered work, by linking or combining it
+> with the UnRAR library (or a modified version of that library), containing
+> parts covered by the terms of the UnRAR license, the licensors of this
+> Program grant you additional permission to convey the resulting work.
+
+UnRAR itself remains under its own license: it may not be used to develop a
+RAR-compatible archiver.

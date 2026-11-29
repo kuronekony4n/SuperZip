@@ -1,5 +1,21 @@
+# Build output
 /target
-/docs/img/*.psd
-*.pdb
-superzip.ini
 /dist
+*.pdb
+
+# Local runtime files (portable-mode marker, screenshot captures)
+superzip.ini
+portable.ini
+/_shots
+
+# Design sources
+/docs/img/*.psd
+
+# Editors and OS
+/.vscode
+/.idea
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store

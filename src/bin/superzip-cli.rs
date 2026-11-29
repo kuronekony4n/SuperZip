@@ -1,7 +1,7 @@
 //! `sz` — the SuperZip command line archiver.
 //!
-//! Command layout and switches follow old superzip's `bz.exe` so existing scripts
-//! keep working.
+//! Single-letter commands with `-switch:value` options
+//! (`sz x -o:dir archive.zip`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

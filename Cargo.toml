@@ -4,7 +4,7 @@ version = "1.0.0"
 edition = "2021"
 rust-version = "1.82"
 description = "SuperZip — a fast all-in-one archive manager"
-license = "MIT"
+license = "GPL-3.0-or-later"
 authors = ["SuperZip contributors"]
 
 [[bin]]
@@ -73,7 +73,6 @@ xz2 = "0.1"
 zstd = "0.14"
 delharc = "0.8"
 cab = "0.6"
-rar = "0.4"
 unrar = "0.5"
 filetime = "0.2"
 

@@ -9,15 +9,17 @@ and a scriptable command-line tool.
 * **SFX stub**: `superzip-sfx.exe`, used to build self-extracting archives
 * **Installer**: `SuperZip-Setup-<version>.exe`, a per-user setup (no admin rights)
 
-![SuperZip, dark theme](docs/img/main-dark.png)
+![SuperZip in the dark theme, previewing a Markdown file inside a ZIP](docs/img/main-dark.png)
 
-| Light | Extract |
+![Extra large icons with image thumbnails, light theme](docs/img/grid-light.png)
+
+| Extract | New archive |
 | --- | --- |
-| ![Light theme](docs/img/main-light.png) | ![Extract dialog](docs/img/extract.png) |
+| ![Extract dialog](docs/img/extract.png) | ![New archive dialog](docs/img/new-archive.png) |
 
-| New archive | Settings | Encrypted archives |
-| --- | --- | --- |
-| ![New archive](docs/img/new-archive.png) | ![Settings](docs/img/settings.png) | ![AES-256 archive](docs/img/password-prompt.png) |
+| Settings | Encrypted archives |
+| --- | --- |
+| ![Settings](docs/img/settings.png) | ![Password prompt for an AES-256 7z archive](docs/img/password-prompt.png) |
 
 ---
 
@@ -27,7 +29,8 @@ and a scriptable command-line tool.
   XZ, ZST, LZH, CAB and ISO. Create ZIP, ZIPX, 7z, TAR, TGZ, TBZ2, TXZ, TZST,
   GZ, BZ2, XZ, ZST and self-extracting EXE. See [Formats](#formats).
 * **Encryption**: AES-256 and AES-128 (WinZip format), legacy ZipCrypto, and
-  7z AES-256 with header encryption, so file *names* stay hidden.
+  7z AES-256 with optional header encryption ("Encrypt file names"), so file
+  *names* stay hidden too.
 * **Split volumes**: ZIP style (`name.z01 … name.zip`) and 7z style
   (`name.7z.001 …`). A volume set is read as one stream.
 * **Edit without repacking**: add, delete and rename entries inside a ZIP
@@ -35,11 +38,13 @@ and a scriptable command-line tool.
   comment, or repair a damaged ZIP by rebuilding its central directory.
 * **Password manager**: an Argon2id + AES-256-GCM vault, plus a ZIP password
   recovery tool that searches the keyspace on all cores.
-* **Preview without extracting**: text, rendered Markdown, images, audio, hex
-  and archive comments.
-* **Explorer-style browsing**: details and icon views with Ctrl+wheel zoom,
-  folder tree, back/forward/up, editable path bar, marquee selection, real
-  shell file icons, and drag & drop in and out.
+* **Preview without extracting**: text, rendered Markdown (with a
+  Preview/Source switch and clickable links), images, audio, hex and archive
+  comments.
+* **Explorer-style browsing**: details view plus small to extra large icon
+  views with image thumbnails and Ctrl+wheel zoom, folder tree,
+  back/forward/up, editable path bar, Sort and View menus, marquee selection,
+  real shell file icons, and drag & drop in and out.
 * **Windows integration**: context menu ("Add to archive", "Extract here", …),
   file associations, Start menu shortcut, `sz` on `PATH`, and AMSI malware
   scanning before extraction.
@@ -97,6 +102,22 @@ git push origin v1.0.0
 The workflow runs the tests, builds `SuperZip-Setup-<version>.exe` and a
 portable zip, and publishes them with SHA-256 checksums as a GitHub Release.
 The release fails if the tag doesn't match the version in `Cargo.toml`.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+O / Ctrl+N | Open an archive / new archive |
+| Ctrl+E / Ctrl+T | Extract / test the archive |
+| Ctrl+F | Find files |
+| Ctrl+I | Antimalware scan |
+| Ctrl+R | Refresh |
+| Ctrl+L or Alt+D | Type a path |
+| Ctrl+Shift+1 / 2 / 3 / 4 | Extra large / large / medium / small icons |
+| Ctrl+Shift+6 | Details view |
+| Ctrl+mouse wheel | Make icons bigger or smaller |
+
+The full list is under **Help → Keyboard Shortcuts**.
 
 ## Command line
 

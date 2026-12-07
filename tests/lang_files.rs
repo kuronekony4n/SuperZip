@@ -63,21 +63,21 @@ fn source_keys() -> Vec<(String, Vec<(String, usize)>)> {
 
 fn render_template(groups: &[(String, Vec<(String, usize)>)]) -> String {
     let mut s = String::new();
-    s.push_str("; SuperZip interface text: the template for translations.\r\n");
-    s.push_str(";\r\n");
-    s.push_str("; Generated from the source code by `cargo test --test lang_files`.\r\n");
-    s.push_str("; Do not edit by hand. To start a translation, copy this file to\r\n");
-    s.push_str("; <Language>.lang, fill in @name and @locale, and replace the text after\r\n");
-    s.push_str("; each `=`. See langs/README.md.\r\n");
-    s.push_str("\r\n");
-    s.push_str("@name = English\r\n");
-    s.push_str("@locale = en\r\n");
-    s.push_str("@direction = ltr\r\n");
+    s.push_str("; SuperZip interface text: the template for translations.\n");
+    s.push_str(";\n");
+    s.push_str("; Generated from the source code by `cargo test --test lang_files`.\n");
+    s.push_str("; Do not edit by hand. To start a translation, copy this file to\n");
+    s.push_str("; <Language>.lang, fill in @name and @locale, and replace the text after\n");
+    s.push_str("; each `=`. See langs/README.md.\n");
+    s.push_str("\n");
+    s.push_str("@name = English\n");
+    s.push_str("@locale = en\n");
+    s.push_str("@direction = ltr\n");
     for (file, keys) in groups {
-        s.push_str(&format!("\r\n; ---- {file} ----\r\n"));
+        s.push_str(&format!("\n; ---- {file} ----\n"));
         for (k, _) in keys {
             let k = i18n::escape(k);
-            s.push_str(&format!("{k} = {k}\r\n"));
+            s.push_str(&format!("{k} = {k}\n"));
         }
     }
     s
@@ -102,12 +102,21 @@ fn template_is_up_to_date() {
     let want = render_template(&source_keys());
     let have = std::fs::read_to_string(&path).unwrap_or_default();
     // Compare ignoring line endings (git may check files out with CRLF).
+    let want = want.replace("\r\n", "\n");
     if have.replace("\r\n", "\n") == want {
         return;
     }
     if std::env::var_os("CI").is_some() {
+        let have = have.replace("\r\n", "\n");
+        let first = have
+            .lines()
+            .zip(want.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .map(|(i, (a, b))| format!("line {}:\n  file:   {a:?}\n  source: {b:?}", i + 1))
+            .unwrap_or_else(|| format!("{} lines in the file, {} from the source", have.lines().count(), want.lines().count()));
         panic!(
-            "langs/English.lang is out of date. Run `cargo test --test lang_files` locally and commit the result."
+            "langs/English.lang is out of date. Run `cargo test --test lang_files` locally and commit the result.\nFirst difference, {first}"
         );
     }
     std::fs::write(&path, &want).unwrap();

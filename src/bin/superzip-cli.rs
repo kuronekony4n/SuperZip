@@ -15,6 +15,7 @@ use superzip::settings::{parse_size, OverwritePolicy};
 #[derive(Default)]
 struct Opts {
     level: Option<u8>,
+    method: Option<String>,
     recurse: bool,
     overwrite: Option<OverwritePolicy>,
     password: Option<String>,
@@ -49,6 +50,8 @@ Usage:
 <Switches>
   -             Stop switch scanning
   -l:<0...9>    Set compression level (0:store, 5:default, 9:maximal)
+  -m:method     Set compression method
+                (zip: deflate, zopfli; 7z: lzma2, ppmd, zstd, brotli, lz4)
   -r            Enable recursing subdirectories
   -r-           Disable recursion (default)
   -aoa          Overwrite all existing files without prompt
@@ -59,7 +62,7 @@ Usage:
   -o:dir        Specify the target folder
   -y            Assume Yes on all queries
   -fmt:fmt      Specify the archive format
-                (zip, zipx, 7z, tar, tgz, tbz, txz, tzst, gz, bz2, xz, zst)
+                (zip, zipx, 7z, tar, tgz, tbz, txz, tzst, gz, bz2, xz, zst, lzh)
   -v:size       Specify the volume size (-v:1000000 -v:1440k -v:100MB ...)
   -target:auto  Extract to the target path smartly
   -target:name  Extract to an archive-name folder inside the target path
@@ -84,6 +87,8 @@ fn parse_switches(args: &[String]) -> (Opts, Vec<String>) {
         let lower = a.to_ascii_lowercase();
         if let Some(v) = lower.strip_prefix("-l:") {
             o.level = v.parse::<u8>().ok().map(|n| n.min(9));
+        } else if let Some(v) = lower.strip_prefix("-m:") {
+            o.method = Some(v.to_string());
         } else if a.len() > 3 && lower.starts_with("-p:") {
             o.password = Some(a[3..].to_string());
         } else if a.len() > 3 && lower.starts_with("-o:") {
@@ -336,6 +341,9 @@ fn cmd_create(archive: &Path, files: &[PathBuf], o: &Opts, fresh: bool) -> i32 {
         );
         return 1;
     }
+    if !fresh && archive.exists() {
+        return cmd_add_to_existing(archive, files, o);
+    }
     let format = o.format.unwrap_or_else(|| Format::detect(archive));
     let exclude = superzip::settings::Settings::load().excluded_patterns();
     let inputs = match engine::build_inputs(files, &exclude) {
@@ -349,10 +357,31 @@ fn cmd_create(archive: &Path, files: &[PathBuf], o: &Opts, fresh: bool) -> i32 {
         eprintln!("error: no files to archive");
         return 1;
     }
+    let method = match o.method.as_deref() {
+        None => engine::Method::default_for(format),
+        Some(id) => match engine::Method::from_id(id) {
+            Some(m) if engine::Method::choices(format).contains(&m) => m,
+            _ => {
+                let offered: Vec<&str> =
+                    engine::Method::choices(format).iter().map(|m| m.id()).collect();
+                if offered.is_empty() {
+                    eprintln!("error: {} archives have no method choice", format.display_name());
+                } else {
+                    eprintln!(
+                        "error: unknown method '{id}' for {} (use {})",
+                        format.display_name(),
+                        offered.join(", ")
+                    );
+                }
+                return 1;
+            }
+        },
+    };
     let plan = CreatePlan {
         target: archive.to_path_buf(),
         format,
         level: o.level.unwrap_or(5),
+        method,
         password: o.password.clone(),
         encryption: if o.password.is_some() {
             match format {
@@ -384,6 +413,49 @@ fn cmd_create(archive: &Path, files: &[PathBuf], o: &Opts, fresh: bool) -> i32 {
             if let Some(split) = plan.split {
                 println!("Split into volumes of {}", format_size(split));
             }
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+/// `sz a` on an archive that exists: add the files to it (a file with the
+/// same name is replaced).
+fn cmd_add_to_existing(archive: &Path, files: &[PathBuf], o: &Opts) -> i32 {
+    let info = match engine::open(archive, &read_ctx(o)) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    if !engine::can_modify(&info) {
+        eprintln!(
+            "error: {} archives cannot be modified (use c to create a new one)",
+            info.format.display_name()
+        );
+        return 1;
+    }
+    let plan = CreatePlan {
+        target: info.path.clone(),
+        format: info.format,
+        level: o.level.unwrap_or(5),
+        password: o.password.clone(),
+        encryption: match (&o.password, info.format) {
+            (Some(_), Format::Zip) => EncKind::ZipCrypto,
+            (Some(_), Format::ZipX) => EncKind::Aes256,
+            (Some(_), Format::SevenZ) => EncKind::SevenZAes,
+            _ => EncKind::None,
+        },
+        ..CreatePlan::default()
+    };
+    let (job, _p) = job_for("Adding files");
+    match engine::add_files(&info, files, &plan, &job) {
+        Ok(stats) => {
+            println!("{}", stats.summary());
             0
         }
         Err(e) => {

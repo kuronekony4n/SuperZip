@@ -371,6 +371,9 @@ pub struct Settings {
     // ---- compression ----
     pub compression_level: u8,
     pub last_format: String,
+    /// Last compression method picked (`Method::id`), applied when the
+    /// format offers it.
+    pub last_method: String,
     pub use_utf8_names: bool,
     pub force_zip64: bool,
     pub exclude_junk: bool,
@@ -447,6 +450,7 @@ impl Default for Settings {
 
             compression_level: 5,
             last_format: "zip".into(),
+            last_method: String::new(),
             use_utf8_names: true,
             force_zip64: false,
             exclude_junk: true,

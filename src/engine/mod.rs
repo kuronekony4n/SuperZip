@@ -1,8 +1,13 @@
 //! Archive engine: opening, extracting, testing, creating and updating.
 
+pub mod alz;
+mod alz_bzip2;
+mod alzegg;
 pub mod cab;
+pub mod egg;
 pub mod iso;
 pub mod lzh;
+pub mod lzh_write;
 pub mod rar;
 pub mod recover;
 pub mod repair;
@@ -12,6 +17,8 @@ pub mod tar_backend;
 pub mod text;
 pub mod volreader;
 pub mod zip_backend;
+pub mod zipspan;
+pub mod zpaq;
 
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
@@ -255,6 +262,8 @@ pub fn open(path: &Path, ctx: &ReadCtx) -> Result<ArchiveInfo> {
             let v = volreader::volume_list(path);
             v
         }
+        Format::Alz => alz::volume_list(path),
+        Format::Egg => egg::volume_list(path),
         _ => vec![path.to_path_buf()],
     };
     let effective = if format == Format::Zip || format == Format::ZipX {
@@ -274,14 +283,9 @@ pub fn open(path: &Path, ctx: &ReadCtx) -> Result<ArchiveInfo> {
         Format::Cab => cab::list(path)?,
         Format::Lzh => lzh::list(path, ctx)?,
         Format::Iso => iso::list(path)?,
-        Format::Alz | Format::Egg => {
-            return Err(SzError::Unsupported(
-                "ALZ/EGG archives are not supported yet".into(),
-            ))
-        }
-        Format::Zpaq => {
-            return Err(SzError::Unsupported("ZPAQ archives are not supported".into()))
-        }
+        Format::Alz => alz::list(path, ctx)?,
+        Format::Egg => egg::list(path, ctx)?,
+        Format::Zpaq => zpaq::list(path, ctx)?,
         Format::Unsupported => {
             return Err(SzError::Format(format!(
                 "Unknown file format ({})",
@@ -365,6 +369,9 @@ pub fn extract(info: &ArchiveInfo, plan: &ExtractPlan, job: &Job) -> Result<Stat
         Format::Cab => cab::extract(info, plan, job)?,
         Format::Lzh => lzh::extract(info, plan, job)?,
         Format::Iso => iso::extract(info, plan, job)?,
+        Format::Alz => alz::extract(info, plan, job)?,
+        Format::Egg => egg::extract(info, plan, job)?,
+        Format::Zpaq => zpaq::extract(info, plan, job)?,
         _ => return Err(SzError::Unsupported("This format cannot be extracted".into())),
     };
     stats.elapsed = started.elapsed().as_secs_f64();
@@ -405,6 +412,9 @@ pub fn test(info: &ArchiveInfo, job: &Job) -> Result<Stats> {
         Format::Cab => cab::test(info, job)?,
         Format::Lzh => lzh::test(info, job)?,
         Format::Iso => iso::test(info, job)?,
+        Format::Alz => alz::test(info, job)?,
+        Format::Egg => egg::test(info, job)?,
+        Format::Zpaq => zpaq::test(info, job)?,
         _ => return Err(SzError::Unsupported("This format cannot be tested".into())),
     };
     let _ = plan;
@@ -425,6 +435,9 @@ pub fn read_entry(info: &ArchiveInfo, name: &str) -> Result<Vec<u8>> {
         Format::Cab => cab::read_entry(info, name),
         Format::Lzh => lzh::read_entry(info, name),
         Format::Iso => iso::read_entry(info, name),
+        Format::Alz => alz::read_entry(info, name),
+        Format::Egg => egg::read_entry(info, name),
+        Format::Zpaq => zpaq::read_entry(info, name),
         _ => Err(SzError::Unsupported("Cannot read this entry".into())),
     }
 }
@@ -456,6 +469,98 @@ impl EncKind {
     }
 }
 
+/// Compression method picked in the New Archive dialog (`-m:` on the CLI).
+/// Only ZIP and 7z offer a choice; every other format ignores it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Method {
+    Deflate,
+    /// Deflate encoded with Zopfli: a few percent smaller, many times slower.
+    /// Every ZIP tool reads it.
+    Zopfli,
+    Lzma2,
+    Ppmd,
+    Zstd,
+    Brotli,
+    Lz4,
+}
+
+impl Method {
+    /// Methods offered for a format, the default first. Empty when the
+    /// format has no choice.
+    pub fn choices(format: Format) -> &'static [Method] {
+        match format {
+            Format::Zip => &[Method::Deflate, Method::Zopfli],
+            Format::SevenZ => &[
+                Method::Lzma2,
+                Method::Ppmd,
+                Method::Zstd,
+                Method::Brotli,
+                Method::Lz4,
+            ],
+            _ => &[],
+        }
+    }
+
+    pub fn default_for(format: Format) -> Method {
+        Method::choices(format).first().copied().unwrap_or(Method::Deflate)
+    }
+
+    /// `self` when the format offers it, else the format's default.
+    pub fn for_format(self, format: Format) -> Method {
+        if Method::choices(format).contains(&self) {
+            self
+        } else {
+            Method::default_for(format)
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Method::Deflate => "Deflate",
+            Method::Zopfli => crate::tk!("Deflate (Zopfli, slow)"),
+            Method::Lzma2 => "LZMA2",
+            Method::Ppmd => crate::tk!("PPMd (best for text)"),
+            Method::Zstd => "Zstandard",
+            Method::Brotli => "Brotli",
+            Method::Lz4 => crate::tk!("LZ4 (fastest)"),
+        }
+    }
+
+    /// Short stable name, used by the CLI and the settings file.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Method::Deflate => "deflate",
+            Method::Zopfli => "zopfli",
+            Method::Lzma2 => "lzma2",
+            Method::Ppmd => "ppmd",
+            Method::Zstd => "zstd",
+            Method::Brotli => "brotli",
+            Method::Lz4 => "lz4",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Method> {
+        let s = s.trim().to_ascii_lowercase();
+        [
+            Method::Deflate,
+            Method::Zopfli,
+            Method::Lzma2,
+            Method::Ppmd,
+            Method::Zstd,
+            Method::Brotli,
+            Method::Lz4,
+        ]
+        .into_iter()
+        .find(|m| m.id() == s)
+    }
+
+    /// True when the stock 7-Zip release cannot open archives using it
+    /// (Zstandard, Brotli and LZ4 need 7-Zip ZS or NanaZip).
+    pub fn needs_7zip_zs(&self) -> bool {
+        matches!(self, Method::Zstd | Method::Brotli | Method::Lz4)
+    }
+}
+
 #[derive(Clone)]
 pub struct SfxMeta {
     pub title: String,
@@ -482,6 +587,8 @@ pub struct CreatePlan {
     pub target: PathBuf,
     pub format: Format,
     pub level: u8,
+    /// Ignored unless `Method::choices(format)` offers it.
+    pub method: Method,
     pub password: Option<String>,
     pub encryption: EncKind,
     pub encrypt_names: bool,
@@ -504,6 +611,7 @@ impl Default for CreatePlan {
             target: PathBuf::new(),
             format: Format::Zip,
             level: 5,
+            method: Method::Deflate,
             password: None,
             encryption: EncKind::None,
             encrypt_names: false,
@@ -681,6 +789,7 @@ pub fn create(plan: &CreatePlan, inputs: &[InputFile], job: &Job) -> Result<Stat
         Format::Gz | Format::Bz2 | Format::Xz | Format::Zst => {
             stream::create(plan, inputs, &tmp, job)?
         }
+        Format::Lzh => lzh_write::create(plan, inputs, &tmp, job)?,
         _ => {
             return Err(SzError::Unsupported(format!(
                 "{} archives cannot be created",
@@ -691,9 +800,12 @@ pub fn create(plan: &CreatePlan, inputs: &[InputFile], job: &Job) -> Result<Stat
 
     // Split volumes, if requested.
     if let Some(size) = plan.split {
-        let zip_style = matches!(plan.format, Format::Zip | Format::ZipX);
-        volreader::split_file(&tmp, &plan.target, size, zip_style)
-            .map_err(|e| SzError::Format(format!("Cannot split the archive: {e}")))?;
+        let made = if matches!(plan.format, Format::Zip | Format::ZipX) {
+            zipspan::write(&tmp, &plan.target, size)
+        } else {
+            volreader::split_file(&tmp, &plan.target, size, false)
+        };
+        made.map_err(|e| SzError::Format(format!("Cannot split the archive: {e}")))?;
     } else {
         // Move into place (replace an existing target).
         if plan.target.exists() {
@@ -925,38 +1037,126 @@ pub fn save_stream<R: Read>(
 }
 
 // ---------------------------------------------------------------------------
-// Update operations (ZIP only)
+// Editing: add, delete, rename, comment
 // ---------------------------------------------------------------------------
+//
+// Every edit rebuilds the archive into a temporary file next to it: each
+// existing entry is kept (under its old or a new name) or dropped, then new
+// files are appended. The result replaces the archive, or is split again
+// into the same kind and size of volumes.
+
+/// What an edit does to an existing entry: `Some(name)` keeps it under that
+/// name, `None` drops it.
+pub type Renamer<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// A self-extracting `.exe` would lose its stub if rewritten as a plain
+/// archive.
+fn is_sfx(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
 
 pub fn can_modify(info: &ArchiveInfo) -> bool {
-    info.format.capability().modify && info.volumes.len() == 1
+    info.format.capability().modify && !is_sfx(&info.path)
 }
 
+fn check_editable(info: &ArchiveInfo) -> Result<()> {
+    if can_modify(info) {
+        Ok(())
+    } else if is_sfx(&info.path) {
+        Err(SzError::Unsupported("Self-extracting archives cannot be modified".into()))
+    } else {
+        Err(SzError::Unsupported(format!(
+            "{} archives cannot be modified",
+            info.format.display_name()
+        )))
+    }
+}
+
+/// Settings for re-encoding during a delete or rename (7z and compressed
+/// TAR recompress; ZIP copies entries as they are).
+fn edit_plan(info: &ArchiveInfo) -> CreatePlan {
+    CreatePlan {
+        target: info.path.clone(),
+        format: info.format,
+        level: crate::settings::Settings::load().compression_level,
+        password: info.ctx.password.clone(),
+        ..CreatePlan::default()
+    }
+}
+
+/// Add files and folders. A file with the same name as an existing entry
+/// replaces it.
 pub fn add_files(info: &ArchiveInfo, paths: &[PathBuf], plan: &CreatePlan, job: &Job) -> Result<Stats> {
-    if !can_modify(info) {
-        return Err(SzError::Unsupported(
-            "Only single volume ZIP archives can be modified".into(),
-        ));
-    }
-    zip_backend::add_files(info, paths, plan, job)
+    check_editable(info)?;
+    let exclude = crate::settings::Settings::load().excluded_patterns();
+    let mut inputs = build_inputs(paths, &exclude)?;
+    let existing_dirs: HashSet<&str> = info
+        .entries
+        .iter()
+        .filter(|e| e.is_dir)
+        .map(|e| e.name.trim_end_matches('/'))
+        .collect();
+    inputs.retain(|i| !(i.is_dir && existing_dirs.contains(i.name.as_str())));
+    let replaced: HashSet<String> = inputs.iter().filter(|i| !i.is_dir).map(|i| i.name.clone()).collect();
+    job.set_totals(inputs.len().max(1), inputs.iter().map(|i| i.size).sum());
+    job.set_title("Adding files");
+    rebuild(
+        info,
+        job,
+        &|n| (!replaced.contains(n)).then(|| n.to_string()),
+        &inputs,
+        plan,
+    )
 }
 
+/// Delete entries; deleting a folder deletes everything under it.
 pub fn delete_entries(info: &ArchiveInfo, names: &[String], job: &Job) -> Result<Stats> {
-    if !can_modify(info) {
-        return Err(SzError::Unsupported(
-            "Only single volume ZIP archives can be modified".into(),
-        ));
-    }
-    zip_backend::delete_entries(info, names, job)
+    check_editable(info)?;
+    let gone: Vec<String> = names.iter().map(|n| n.trim_end_matches('/').to_string()).collect();
+    job.set_totals(info.entries.len().max(1), 0);
+    job.set_title("Deleting entries");
+    rebuild(
+        info,
+        job,
+        &|n| {
+            let n_trim = n.trim_end_matches('/');
+            let hit = gone
+                .iter()
+                .any(|d| n_trim == d || n_trim.starts_with(&format!("{d}/")));
+            (!hit).then(|| n.to_string())
+        },
+        &[],
+        &edit_plan(info),
+    )
 }
 
+/// Rename an entry; renaming a folder moves everything under it.
 pub fn rename_entry(info: &ArchiveInfo, from: &str, to: &str, job: &Job) -> Result<Stats> {
-    if !can_modify(info) {
-        return Err(SzError::Unsupported(
-            "Only single volume ZIP archives can be modified".into(),
-        ));
+    check_editable(info)?;
+    let from = from.trim_end_matches('/');
+    let to = to.trim_end_matches('/');
+    if from != to && info.entries.iter().any(|e| e.name.trim_end_matches('/') == to) {
+        return Err(SzError::Format("The same file name already exists".into()));
     }
-    zip_backend::rename_entry(info, from, to, job)
+    job.set_totals(info.entries.len().max(1), 0);
+    job.set_title("Renaming");
+    rebuild(
+        info,
+        job,
+        &|n| {
+            let slash = if n.ends_with('/') { "/" } else { "" };
+            let n_trim = n.trim_end_matches('/');
+            Some(if n_trim == from {
+                format!("{to}{slash}")
+            } else if let Some(rest) = n_trim.strip_prefix(&format!("{from}/")) {
+                format!("{to}/{rest}{slash}")
+            } else {
+                n.to_string()
+            })
+        },
+        &[],
+        &edit_plan(info),
+    )
 }
 
 pub fn set_comment(info: &ArchiveInfo, comment: &str) -> Result<()> {
@@ -965,7 +1165,102 @@ pub fn set_comment(info: &ArchiveInfo, comment: &str) -> Result<()> {
             "This format has no archive comment".into(),
         ));
     }
-    zip_backend::set_comment(info, comment)
+    check_editable(info)?;
+    let tmp = temp_path_for(&info.path);
+    if let Err(e) = zip_backend::set_comment(info, comment, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    replace_archive(info, &tmp)
+}
+
+fn rebuild(
+    info: &ArchiveInfo,
+    job: &Job,
+    keep: Renamer,
+    extra: &[InputFile],
+    plan: &CreatePlan,
+) -> Result<Stats> {
+    let tmp = temp_path_for(&info.path);
+    let started = Instant::now();
+    let result = match info.format {
+        Format::Zip | Format::ZipX => zip_backend::rebuild(info, job, keep, extra, plan, &tmp),
+        Format::SevenZ => sevenz::rebuild(info, job, keep, extra, plan, &tmp),
+        Format::Tar | Format::Tgz | Format::Tbz2 | Format::Txz | Format::Tzst => {
+            tar_backend::rebuild(info, job, keep, extra, plan, &tmp)
+        }
+        _ => Err(SzError::Unsupported(format!(
+            "{} archives cannot be modified",
+            info.format.display_name()
+        ))),
+    }
+    // A cancel after the last entry must still leave the archive alone.
+    .and_then(|s| job.check().map(|_| s));
+    let mut stats = match result {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    replace_archive(info, &tmp)?;
+    stats.elapsed = started.elapsed().as_secs_f64();
+    Ok(stats)
+}
+
+/// Put a rebuilt archive in place of the original. A split archive is
+/// split again into the same kind and size of volumes; the new volumes are
+/// written to a staging folder first, so a failure leaves the old set.
+fn replace_archive(info: &ArchiveInfo, tmp: &Path) -> Result<()> {
+    let fail = |e: std::io::Error| SzError::Format(format!("Cannot replace the archive: {e}"));
+    if info.volumes.len() <= 1 {
+        return std::fs::rename(tmp, &info.path).map_err(fail);
+    }
+    let first = &info.volumes[0];
+    let size = std::fs::metadata(first).map_err(fail)?.len();
+    let dir = first.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stage = dir.join(format!(".superzip-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(fail)?;
+    let file_name = |p: &Path| p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+
+    let made = if zipspan::is_zip_set(&info.volumes) {
+        let last = info.volumes.last().unwrap();
+        zipspan::write(tmp, &stage.join(file_name(last)), size)
+    } else {
+        // name.7z.001 -> name.7z; a set that now fits in one volume keeps
+        // the .001 name, so the path that was opened stays valid.
+        let first_name = file_name(first).to_string_lossy().into_owned();
+        let base = first_name
+            .rsplit_once('.')
+            .map(|(b, _)| b.to_string())
+            .unwrap_or(first_name.clone());
+        volreader::split_file(tmp, &stage.join(base), size, false).and_then(|v| {
+            if v.len() == 1 {
+                let keep = stage.join(&first_name);
+                std::fs::rename(&v[0], &keep)?;
+                Ok(vec![keep])
+            } else {
+                Ok(v)
+            }
+        })
+    };
+    let made = match made {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_file(tmp);
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(fail(e));
+        }
+    };
+    for old in &info.volumes {
+        std::fs::remove_file(old).map_err(fail)?;
+    }
+    for new in &made {
+        std::fs::rename(new, dir.join(file_name(new))).map_err(fail)?;
+    }
+    let _ = std::fs::remove_dir_all(&stage);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

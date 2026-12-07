@@ -1,6 +1,5 @@
 //! ZIP / ZIPX: list, extract, test, create, modify, SFX.
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +9,7 @@ use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
 
 use super::text::decode_name;
 use super::{
-    open_read, read_seek, save_stream, ArchiveInfo, CreatePlan, EncKind, ExtractPlan, InputFile, Job,
+    read_seek, save_stream, ArchiveInfo, CreatePlan, EncKind, ExtractPlan, InputFile, Job,
     ReadCtx, Result, SaveOutcome, Stats,
 };
 use crate::format::Format;
@@ -142,7 +141,11 @@ fn open_zip(
             return Ok(ZipArchive::new(Box::new(sub) as Box<dyn super::volreader::ReadSeek>)?);
         }
     }
-    let reader = read_seek(path, volumes)?;
+    let reader = if super::zipspan::is_zip_set(volumes) {
+        super::zipspan::reader(volumes).map_err(SzError::Io)?
+    } else {
+        read_seek(path, volumes)?
+    };
     Ok(ZipArchive::new(reader)?)
 }
 
@@ -390,6 +393,12 @@ fn zip_options(plan: &CreatePlan, method: CompressionMethod) -> SimpleFileOption
             0 => 1,
             n => n as i64,
         };
+        let zopfli = method == CompressionMethod::Deflated
+            && plan.format == Format::Zip
+            && plan.method.for_format(Format::Zip) == super::Method::Zopfli;
+        // The zip crate switches Deflate to Zopfli above level 9, running
+        // `level - 9` iterations (Zopfli's own default is 15).
+        let level = if zopfli { 9 + (level * 15 + 8) / 9 } else { level };
         o = o.compression_level(Some(level));
     }
     o
@@ -539,21 +548,22 @@ fn ensure_dir_slash(name: &str) -> String {    if name.ends_with('/') {
 // Update operations
 // ---------------------------------------------------------------------------
 
-/// Rebuild the archive, optionally renaming/skipping entries and adding files.
-fn rebuild(
+/// Write the archive to `out` with each entry kept, renamed or dropped by
+/// `rename`, then `extra` appended. Kept entries are copied as they are
+/// stored (never re-compressed or decrypted).
+pub fn rebuild(
     info: &ArchiveInfo,
     job: &Job,
-    rename: &dyn Fn(&str) -> Option<String>,
+    rename: super::Renamer,
     extra: &[InputFile],
     plan: &CreatePlan,
+    out: &Path,
 ) -> Result<Stats> {
-    let src = open_read(&info.path)?;
-    let mut archive = ZipArchive::new(src)?;
+    let mut archive = open_zip(&info.path, &info.volumes)?;
     let comment = archive.comment().to_vec();
     let names: Vec<String> = info.entries.iter().map(|e| e.name.clone()).collect();
 
-    let tmp = info.path.with_extension("superzip-tmp");
-    let out = File::create(&tmp)?;
+    let out = File::create(out)?;
     let mut writer = ZipWriter::new(BufWriter::new(out));
     let mut stats = Stats::default();
 
@@ -611,74 +621,15 @@ fn rebuild(
         writer.set_raw_comment(comment.into_boxed_slice())?;
     }
     let bw = writer.finish()?;
-    bw.get_ref().sync_all().ok();
-    drop(bw);
-    std::fs::rename(&tmp, &info.path)
-        .map_err(|e| SzError::Format(format!("Cannot replace the archive: {e}")))?;
+    bw.get_ref().sync_all()?;
     Ok(stats)
 }
 
-pub fn add_files(
-    info: &ArchiveInfo,
-    paths: &[PathBuf],
-    plan: &CreatePlan,
-    job: &Job,
-) -> Result<Stats> {
-    let exclude = crate::settings::Settings::load().excluded_patterns();
-    let inputs = super::build_inputs(paths, &exclude)?;
-    job.set_totals(inputs.len(), inputs.iter().map(|i| i.size).sum());
-    job.set_title("Adding files");
-    rebuild(info, job, &|n| Some(n.to_string()), &inputs, plan)
-}
-
-pub fn delete_entries(info: &ArchiveInfo, names: &[String], job: &Job) -> Result<Stats> {
-    let drop_set: HashSet<&str> = names.iter().map(|s| s.as_str()).collect();
-    job.set_totals(info.entries.len(), 0);
-    job.set_title("Deleting entries");
-    rebuild(
-        info,
-        job,
-        &|n| {
-            if drop_set.iter().any(|d| n == *d || n.starts_with(&format!("{d}/"))) {
-                None
-            } else {
-                Some(n.to_string())
-            }
-        },
-        &[],
-        &CreatePlan::default(),
-    )
-}
-
-pub fn rename_entry(info: &ArchiveInfo, from: &str, to: &str, job: &Job) -> Result<Stats> {
-    if info.find(to).is_some() {
-        return Err(SzError::Format("The same file name already exists".into()));
-    }
-    job.set_totals(info.entries.len(), 0);
-    job.set_title("Renaming");
-    rebuild(
-        info,
-        job,
-        &|n| {
-            if n == from {
-                Some(to.to_string())
-            } else if let Some(rest) = n.strip_prefix(&format!("{from}/")) {
-                Some(format!("{to}/{rest}"))
-            } else {
-                Some(n.to_string())
-            }
-        },
-        &[],
-        &CreatePlan::default(),
-    )
-}
-
-pub fn set_comment(info: &ArchiveInfo, comment: &str) -> Result<()> {
-    let src = open_read(&info.path)?;
-    let mut archive = ZipArchive::new(src)?;
+/// Write the archive to `out` with a new comment; entries are copied as is.
+pub fn set_comment(info: &ArchiveInfo, comment: &str, out: &Path) -> Result<()> {
+    let mut archive = open_zip(&info.path, &info.volumes)?;
     let names: Vec<String> = info.entries.iter().map(|e| e.name.clone()).collect();
-    let tmp = info.path.with_extension("superzip-tmp");
-    let out = File::create(&tmp)?;
+    let out = File::create(out)?;
     let mut writer = ZipWriter::new(BufWriter::new(out));
     for i in 0..names.len() {
         let raw = archive.by_index_raw(i)?;
@@ -686,10 +637,7 @@ pub fn set_comment(info: &ArchiveInfo, comment: &str) -> Result<()> {
     }
     writer.set_comment(comment.to_string())?;
     let bw = writer.finish()?;
-    bw.get_ref().sync_all().ok();
-    drop(bw);
-    std::fs::rename(&tmp, &info.path)
-        .map_err(|e| SzError::Format(format!("Cannot replace the archive: {e}")))?;
+    bw.get_ref().sync_all()?;
     Ok(())
 }
 
@@ -795,6 +743,44 @@ mod tests {
         assert!(!info.entries[0].method.is_empty());
         let data = read_entry(&info, "a.txt").unwrap();
         assert_eq!(data, b"hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zopfli_is_smaller_and_readable() {
+        let dir = std::env::temp_dir().join("sz_zip_zopfli");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("text.txt");
+        let body: Vec<u8> = (0..3_000u32)
+            .flat_map(|i| format!("row {} value {} name item{}
+", i, i * 7 % 101, i % 13).into_bytes())
+            .collect();
+        std::fs::write(&src, &body).unwrap();
+        let inputs = super::super::build_inputs(&[src.clone()], &[]).unwrap();
+        let mut sizes = Vec::new();
+        for (method, pwd) in [
+            (super::super::Method::Deflate, None),
+            (super::super::Method::Zopfli, None),
+            (super::super::Method::Zopfli, Some("pw")),
+        ] {
+            let mut plan = CreatePlan::default();
+            plan.format = Format::Zip;
+            plan.level = 9;
+            plan.method = method;
+            if let Some(p) = pwd {
+                plan.password = Some(p.into());
+                plan.encryption = EncKind::Aes256;
+            }
+            plan.target = dir.join(format!("{}-{}.zip", method.id(), pwd.is_some()));
+            let job = Job::new(std::sync::Arc::new(super::super::Progress::default()));
+            create(&plan, &inputs, &plan.target, &job).unwrap();
+            let ctx = ReadCtx { password: pwd.map(String::from), ..Default::default() };
+            let info = super::super::open(&plan.target, &ctx).unwrap();
+            assert_eq!(read_entry(&info, "text.txt").unwrap(), body, "{method:?}");
+            sizes.push(info.entries[0].packed);
+        }
+        assert!(sizes[1] < sizes[0], "zopfli {} vs deflate {}", sizes[1], sizes[0]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

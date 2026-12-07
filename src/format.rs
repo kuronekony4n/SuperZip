@@ -123,7 +123,8 @@ impl Format {
             Format::SevenZ => Capability {
                 read: true,
                 write: true,
-                modify: false,
+                // Edits recompress the whole archive.
+                modify: true,
                 comment: false,
                 password: SevenZAes,
                 split: true,
@@ -138,8 +139,9 @@ impl Format {
             | Format::Xz
             | Format::Zst => Capability {
                 read: true,
-                write: matches!(self, Format::Tar | Format::Tgz | Format::Tbz2 | Format::Txz | Format::Tzst | Format::Gz | Format::Bz2 | Format::Xz | Format::Zst),
-                modify: false,
+                write: true,
+                // A .gz / .bz2 / .xz / .zst holds one file: nothing to edit.
+                modify: !self.is_single_stream(),
                 comment: false,
                 password: None,
                 split: false,
@@ -152,7 +154,15 @@ impl Format {
                 password: None,
                 split: true,
             },
-            Format::Lzh | Format::Cab | Format::Iso | Format::Alz | Format::Egg | Format::Zpaq => {
+            Format::Lzh => Capability {
+                read: true,
+                write: true,
+                modify: false,
+                comment: false,
+                password: None,
+                split: false,
+            },
+            Format::Cab | Format::Iso | Format::Alz | Format::Egg | Format::Zpaq => {
                 Capability {
                     read: true,
                     write: false,
@@ -187,6 +197,7 @@ impl Format {
         Format::Bz2,
         Format::Xz,
         Format::Zst,
+        Format::Lzh,
     ];
 
     /// A gz/bz2/xz/zst archive holds exactly one file.
@@ -283,8 +294,12 @@ impl Format {
         if head.len() >= 4 && (&head[..4] == b"ALZ\x01" || &head[..4] == b"ALZ\x00") {
             return Some(Format::Alz);
         }
-        if head.len() >= 4 && &head[..4] == b"EGG\x00" {
+        // "EGGA", then the format version.
+        if head.len() >= 4 && &head[..4] == b"EGGA" {
             return Some(Format::Egg);
+        }
+        if crate::engine::zpaq::has_signature(head) {
+            return Some(Format::Zpaq);
         }
         None
     }
@@ -469,6 +484,12 @@ mod tests {
         );
         assert_eq!(Format::from_magic(b"\x1f\x8b\x08xxx"), Some(Format::Gz));
         assert_eq!(Format::from_magic(b"nope"), None);
+        let mut zpaq = b"7kSt\xa0\x31\x83\xd3\x8c\xb2\x28\xb0\xd3zPQ\x02\x01".to_vec();
+        assert_eq!(Format::from_magic(&zpaq), Some(Format::Zpaq));
+        zpaq[4] = 0;
+        assert_eq!(Format::from_magic(&zpaq), None);
+        assert_eq!(Format::from_magic(b"zPQxxxx"), Some(Format::Zpaq));
+        assert_eq!(Format::from_magic(b"zPQxxxx"), None);
     }
 
     #[test]

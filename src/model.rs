@@ -94,6 +94,9 @@ impl Entry {
         let Some(a) = self.attributes else {
             return String::new();
         };
+        if self.host_os.as_deref() == Some("Unix") {
+            return unix_mode_text(a, self.is_dir);
+        }
         let mut s = String::new();
         // Windows attribute bits.
         let map = [
@@ -112,6 +115,38 @@ impl Entry {
         }
         s
     }
+}
+
+/// POSIX mode bits as `ls -l` shows them ("drwxr-xr-x").
+pub fn unix_mode_text(mode: u32, is_dir: bool) -> String {
+    let kind = match mode & 0o170000 {
+        0o040000 => 'd',
+        0o120000 => 'l',
+        0o020000 => 'c',
+        0o060000 => 'b',
+        0o010000 => 'p',
+        0o140000 => 's',
+        0 if is_dir => 'd',
+        _ => '-',
+    };
+    let mut s = String::with_capacity(10);
+    s.push(kind);
+    for (i, ch) in "rwxrwxrwx".chars().enumerate() {
+        let bit = 0o400 >> i;
+        let special = match i {
+            2 if mode & 0o4000 != 0 => Some('s'),
+            5 if mode & 0o2000 != 0 => Some('s'),
+            8 if mode & 0o1000 != 0 => Some('t'),
+            _ => None,
+        };
+        s.push(match (special, mode & bit != 0) {
+            (Some(c), true) => c,
+            (Some(c), false) => c.to_ascii_uppercase(),
+            (None, true) => ch,
+            (None, false) => '-',
+        });
+    }
+    s
 }
 
 /// Directory aggregation: children and totals.

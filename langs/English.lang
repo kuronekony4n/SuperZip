@@ -40,6 +40,9 @@ Compression level = Compression level
 Split into volumes = Split into volumes
 Custom size = Custom size
 e.g. 100MB = e.g. 100MB
+Standard 7-Zip cannot open this method. 7-Zip ZS, NanaZip and SuperZip can. = Standard 7-Zip cannot open this method. 7-Zip ZS, NanaZip and SuperZip can.
+Files come out a few percent smaller, but compressing takes many times longer. = Files come out a few percent smaller, but compressing takes many times longer.
+Compression method = Compression method
 Encryption = Encryption
 Method = Method
 Repeat password = Repeat password
@@ -132,7 +135,7 @@ A fast, native archive manager for Windows with a modern interface. = A fast, na
 Opens = Opens
 Creates = Creates
 License = License
-Not supported: creating RAR archives, and opening ALZ, EGG or ZPAQ. = Not supported: creating RAR archives, and opening ALZ, EGG or ZPAQ.
+Not supported: creating RAR archives, and AZO compression in EGG archives. = Not supported: creating RAR archives, and AZO compression in EGG archives.
 Source code on GitHub = Source code on GitHub
 Support on Ko-fi ♥ = Support on Ko-fi ♥
 Copy version info = Copy version info
@@ -493,7 +496,6 @@ Compressed size = Compressed size
 Original size = Original size
 File type = File type
 Date modified = Date modified
-Compression method = Compression method
 Encryption method = Encryption method
 File attributes = File attributes
 File comment = File comment
@@ -576,6 +578,9 @@ solid = solid
 ; ---- src/engine/mod.rs ----
 None = None
 ZipCrypto (compatible) = ZipCrypto (compatible)
+Deflate (Zopfli, slow) = Deflate (Zopfli, slow)
+PPMd (best for text) = PPMd (best for text)
+LZ4 (fastest) = LZ4 (fastest)
 
 ; ---- src/error.rs ----
 The password is incorrect. = The password is incorrect.

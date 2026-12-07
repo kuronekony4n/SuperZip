@@ -197,6 +197,7 @@ fn file_list_views_zoom_menus_and_marquee() {
     menus_hug_content(&mut h);
     shortcuts_in_app(&mut h);
     comment_pane(&mut h, &dir);
+    create_dialog_methods(&mut h, &dir);
     drop(h);
     context_menu_extract(&dir);
 
@@ -307,6 +308,43 @@ fn menus_hug_content(h: &mut Harness<'static, App>) {
 
 /// The archive comment shows at the bottom of the navigation pane and can
 /// be hidden from View › Archive Comment.
+/// The New Archive dialog offers a method only for ZIP and 7z, warns about
+/// 7z methods stock 7-Zip can't open, and passes the pick to the plan.
+fn create_dialog_methods(h: &mut Harness<'static, App>, dir: &Path) {
+    use superzip::engine::Method;
+    use superzip::format::Format;
+    let src = dir.join("method-src.txt");
+    std::fs::write(&src, b"method picker").unwrap();
+    h.state_mut().open_create_dialog(vec![src]);
+    let set_format = |h: &mut Harness<'static, App>, f: Format| {
+        h.state_mut().dialogs.create.as_mut().unwrap().format = f;
+        steps(h, 3);
+    };
+
+    set_format(h, Format::Tar);
+    assert!(h.query_by_label("Compression method").is_none(), "TAR has no method choice");
+
+    set_format(h, Format::Zip);
+    assert!(h.query_by_label("Compression method").is_some());
+    h.get_by_value("Deflate").click();
+    steps(h, 3);
+    h.get_by_label("Deflate (Zopfli, slow)").click();
+    steps(h, 3);
+    assert_eq!(h.state().dialogs.create.as_ref().unwrap().method, Method::Zopfli);
+    assert!(h.query_by_label_contains("many times longer").is_some());
+
+    // Zopfli is ZIP only: 7z falls back to its default.
+    set_format(h, Format::SevenZ);
+    assert_eq!(h.state().dialogs.create.as_ref().unwrap().method, Method::Lzma2);
+    assert!(h.query_by_label_contains("Standard 7-Zip cannot open").is_none());
+    h.state_mut().dialogs.create.as_mut().unwrap().method = Method::Brotli;
+    steps(h, 3);
+    assert!(h.query_by_label_contains("Standard 7-Zip cannot open").is_some());
+
+    h.state_mut().dialogs.create = None;
+    steps(h, 3);
+}
+
 fn comment_pane(h: &mut Harness<'static, App>, dir: &Path) {
     let path = dir.join("commented.zip");
     let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());

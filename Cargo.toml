@@ -64,6 +64,7 @@ sevenz-rust2 = { version = "0.25", default-features = false, features = [
     "zstd",
     "lz4",
     "ppmd",
+    "brotli",
     "deflate",
     "nt-time",
 ] }
@@ -86,6 +87,11 @@ argon2 = "0.5"
 aes-gcm = "0.10"
 rand = "0.8"
 zeroize = "1"
+# EGG (ALZip) AES: WinZip AE style key derivation, CTR mode and HMAC.
+aes = "0.9"
+hmac = "0.13"
+pbkdf2 = "0.13"
+sha1 = "0.11"
 
 # ---- images ----
 image = { version = "0.25", default-features = false, features = [

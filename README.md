@@ -26,16 +26,20 @@ and a scriptable command-line tool.
 ## Highlights
 
 * **Formats**: open ZIP/ZIPX, 7z, RAR4/RAR5, TAR (+ gz/bz2/xz/zstd), GZ, BZ2,
-  XZ, ZST, LZH, CAB and ISO. Create ZIP, ZIPX, 7z, TAR, TGZ, TBZ2, TXZ, TZST,
-  GZ, BZ2, XZ, ZST and self-extracting EXE. See [Formats](#formats).
+  XZ, ZST, LZH, CAB, ISO, ALZ, EGG and ZPAQ. Create ZIP, ZIPX, 7z, TAR, TGZ,
+  TBZ2, TXZ, TZST, GZ, BZ2, XZ, ZST, LZH and self-extracting EXE. See
+  [Formats](#formats).
 * **Encryption**: AES-256 and AES-128 (WinZip format), legacy ZipCrypto, and
   7z AES-256 with optional header encryption ("Encrypt file names"), so file
   *names* stay hidden too.
-* **Split volumes**: ZIP style (`name.z01 … name.zip`) and 7z style
-  (`name.7z.001 …`). A volume set is read as one stream.
-* **Edit without repacking**: add, delete and rename entries inside a ZIP
-  (untouched data is raw-copied, never re-compressed), edit the archive
-  comment, or repair a damaged ZIP by rebuilding its central directory.
+* **Split volumes**: standard PKZIP split archives (`name.z01 … name.zip`,
+  readable by WinZip, WinRAR and 7-Zip) and numbered volumes
+  (`name.7z.001 …`, `name.zip.001 …`).
+* **Edit archives**: add, delete and rename entries in ZIP, 7z and TAR
+  (plain or .gz / .bz2 / .xz / .zst), split volume sets included. ZIP
+  entries are raw-copied, never re-compressed; 7z is recompressed with its
+  own method, solid mode and encryption. Edit the ZIP comment, or repair a
+  damaged ZIP by rebuilding its central directory.
 * **Password manager**: an Argon2id + AES-256-GCM vault, plus a ZIP password
   recovery tool that searches the keyspace on all cores.
 * **Preview without extracting**: text, rendered Markdown (with a
@@ -129,7 +133,7 @@ The full list is under **Help → Keyboard Shortcuts**.
 sz <command> [<switches>...] <archive> [<files>...] [<path_to_extract>]
 
 Commands
-  a   Add files to archive
+  a   Add files to archive (creates it if missing)
   x   eXtract with full paths
   t   Test integrity
   d   Delete files from archive
@@ -142,13 +146,15 @@ Commands
 Switches
   -              Stop switch scanning
   -l:<0..9>      Compression level (0 = store, 5 = default, 9 = maximum)
+  -m:<method>    Compression method: zip deflate / zopfli,
+                 7z lzma2 / ppmd / zstd / brotli / lz4
   -r / -r-       Recurse subdirectories / don't (default)
   -aoa -aos -aou Overwrite all / skip existing / auto-rename
   -sfx[:name]    Create a self-extracting .exe
   -p:<password>  Set password
   -o:<dir>       Target folder
   -y             Assume yes for all prompts
-  -fmt:<fmt>     zip, zipx, 7z, tar, tgz, tbz, txz, tzst, gz, bz2, xz, zst
+  -fmt:<fmt>     zip, zipx, 7z, tar, tgz, tbz, txz, tzst, gz, bz2, xz, zst, lzh
   -v:<size>      Volume size (1000000, 1440k, 100MB, …)
   -target:auto   Extract to the target path smartly
   -target:name   Extract into an archive-name folder
@@ -160,6 +166,7 @@ Examples:
 ```powershell
 sz c -l:9 -p:secret photos.zip .\photos
 sz c -fmt:7z -v:100MB backup.7z .\projects
+sz c -m:ppmd -l:9 logs.7z .\logs
 sz x backup.7z.001 -o:D:\restore -aoa
 sz t -p:secret photos.zip
 sz rn photos.zip "old/name.jpg" "new/name.jpg"
@@ -169,19 +176,21 @@ sz rn photos.zip "old/name.jpg" "new/name.jpg"
 
 | Format | Open / extract | Create | Notes |
 | --- | --- | --- | --- |
-| ZIP | ✅ | ✅ | edit in place, AES, ZipCrypto, ZIP64, comments, split volumes |
+| ZIP | ✅ | ✅ | edit in place, AES, ZipCrypto, ZIP64, comments, split volumes; Deflate or Zopfli |
 | ZIPX | ✅ | ✅ | AES-256 with LZMA / BZip2 / Deflate64 / Zstd members |
-| 7z | ✅ | ✅ | AES-256, header encryption, split volumes; reads PPMd / LZ4 / Brotli, writes LZMA2 |
-| TAR, TGZ, TBZ2, TXZ, TZST | ✅ | ✅ | |
+| 7z | ✅ | ✅ | edit (recompresses), AES-256, header encryption, split volumes; LZMA2, PPMd, Zstandard, Brotli or LZ4 |
+| TAR, TGZ, TBZ2, TXZ, TZST | ✅ | ✅ | edit (headers, permissions and links kept) |
 | GZ, BZ2, XZ, ZST | ✅ | ✅ | single file; original name restored from the header |
 | RAR4 / RAR5 | ✅ | ❌ | multi-volume supported; there is no free RAR encoder |
-| LZH / LHA | ✅ | ❌ | |
+| LZH / LHA | ✅ | ✅ | `-lh5-` (levels 1–6) or `-lh7-` (7–9), Unicode names, CRC checked on extract |
 | CAB | ✅ | ❌ | MSZIP, Quantum, LZX |
-| ISO | ✅ | ❌ | ISO 9660 + Joliet; Rock Ridge is not parsed |
+| ISO | ✅ | ❌ | ISO 9660, Joliet and Rock Ridge (long names, permissions, symlinks), files over 4 GB |
 | SFX (EXE) | ✅ | ✅ | ZIP payload + `superzip-sfx.exe` stub, custom title / message / run command |
-| ALZ, EGG, ZPAQ | ❌ | ❌ | recognised, but not supported yet |
+| ALZ | ✅ | ❌ | Store, Deflate, ALZip BZip2, ZipCrypto, split volumes (`.alz`, `.a00`, …) |
+| EGG | ✅ | ❌ | Deflate, BZip2, LZMA, solid, split volumes, ZipCrypto / AES / LEA; AZO compression is not supported |
+| ZPAQ | ✅ | ❌ | all compression levels; shows the latest version of each file; encrypted archives are not supported |
 
-Not implemented yet: Zopfli compression and an auto-updater. See the
+Not implemented yet: an auto-updater. See the
 [Roadmap](#roadmap).
 
 ## Roadmap
@@ -200,16 +209,18 @@ anything large, so we can agree on the approach.
       of the bundled translations by native speakers
 
 **Formats**
-- [ ] Open ALZ and EGG archives
-- [ ] Open ZPAQ archives
-- [ ] Create LZH archives
-- [ ] Rock Ridge extensions for ISO (long names, permissions)
-- [ ] Offer PPMd, LZ4 and Brotli when creating 7z archives
-- [ ] Zopfli for maximum-compression ZIP
+- [x] Open ALZ and EGG archives
+- [x] Open ZPAQ archives
+- [x] Create LZH archives
+- [x] Rock Ridge extensions for ISO (long names, permissions)
+- [x] Offer PPMd, LZ4 and Brotli when creating 7z archives
+- [x] Zopfli for maximum-compression ZIP
+- [ ] AZO compression in EGG archives (proprietary, no open decoder)
+- [ ] Encrypted ZPAQ archives
 
 **Archive operations**
-- [ ] Add, delete and rename entries in 7z and TAR archives (ZIP only today)
-- [ ] Edit split ZIP archives (single-volume only today)
+- [x] Add, delete and rename entries in 7z and TAR archives
+- [x] Edit split ZIP archives
 - [ ] Password recovery for 7z and RAR (ZIP only today)
 - [ ] Dictionary and mask attacks in password recovery
 
@@ -248,7 +259,7 @@ anything large, so we can agree on the approach.
 
 ```
 src/
-  engine/        archive backends (zip, 7z, tar, stream, rar, cab, lzh, iso)
+  engine/        archive backends (zip, 7z, tar, stream, rar, cab, lzh, iso, alz, egg, zpaq)
                  plus volume reader, repair and password recovery
   ui/            egui interface: main window, dialogs, settings, password manager
   installer/     per-user setup: registry, shortcuts, setup window

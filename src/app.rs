@@ -44,6 +44,7 @@ pub struct CreateDlg {
     pub dest_dir: String,
     pub format: Format,
     pub level: u8,
+    pub method: engine::Method,
     pub encryption: engine::EncKind,
     pub password: String,
     pub password2: String,
@@ -929,7 +930,12 @@ impl App {
 
     pub fn reload_after_change(&mut self) {
         if let Some(info) = &self.archive {
-            let path = info.path.clone();
+            // Editing a split archive can drop volumes; the first one stays.
+            let path = if info.path.exists() {
+                info.path.clone()
+            } else {
+                info.volumes.iter().find(|v| v.exists()).cloned().unwrap_or_else(|| info.path.clone())
+            };
             let password = info.ctx.password.clone();
             let ctx = ReadCtx {
                 password,
@@ -1528,6 +1534,9 @@ impl App {
             dest_dir: dir,
             format,
             level: self.settings.compression_level,
+            method: engine::Method::from_id(&self.settings.last_method)
+                .unwrap_or(engine::Method::default_for(format))
+                .for_format(format),
             encryption: engine::EncKind::None,
             password: String::new(),
             password2: String::new(),
@@ -1733,6 +1742,8 @@ impl App {
         let mut plan = CreatePlan::default();
         plan.format = info.format;
         plan.target = info.path.clone();
+        // 7z and compressed TAR recompress on every edit.
+        plan.level = self.settings.compression_level;
         let pwd = info.ctx.password.clone();
         plan.password = pwd;
         self.start_job(JobKind::Update, tr!("Adding files"), move |job| {

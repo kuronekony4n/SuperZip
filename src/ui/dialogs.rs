@@ -35,6 +35,7 @@ fn ext_with_dot(format: Format) -> &'static str {
         Format::Bz2 => ".bz2",
         Format::Xz => ".xz",
         Format::Zst => ".zst",
+        Format::Lzh => ".lzh",
         _ => ".zip",
     }
 }
@@ -323,6 +324,37 @@ impl App {
                 },
             );
 
+            let methods = crate::engine::Method::choices(d.format);
+            d.method = d.method.for_format(d.format);
+            if !methods.is_empty() {
+                let note = if d.method.needs_7zip_zs() {
+                    Some(tr!("Standard 7-Zip cannot open this method. 7-Zip ZS, NanaZip and SuperZip can."))
+                } else if d.method == crate::engine::Method::Zopfli {
+                    Some(tr!("Files come out a few percent smaller, but compressing takes many times longer."))
+                } else {
+                    None
+                };
+                two_columns(
+                    ui,
+                    |ui| {
+                        field(ui, &p, tr!("Compression method"), None, |ui| {
+                            let w = ui.available_width();
+                            combo(ui, &p, "method", crate::i18n::t(d.method.label()), w, |ui| {
+                                for m in methods {
+                                    ui.selectable_value(&mut d.method, *m, crate::i18n::t(m.label()));
+                                }
+                            });
+                        });
+                    },
+                    |ui| {
+                        if let Some(note) = note {
+                            ui.add_space(18.0);
+                            hint(ui, &p, note);
+                        }
+                    },
+                );
+            }
+
             let can_encrypt = matches!(d.format, Format::Zip | Format::ZipX | Format::SevenZ);
             group(ui, &p, tr!("Encryption"), |ui| {
                 ui.add_enabled_ui(can_encrypt, |ui| {
@@ -512,6 +544,7 @@ impl App {
             target: PathBuf::new(),
             format: d.format,
             level: d.level,
+            method: d.method.for_format(d.format),
             password: if d.encryption == EncKind::None {
                 None
             } else {
@@ -536,6 +569,9 @@ impl App {
         };
         self.settings.last_format = d.format.extension().to_string();
         self.settings.compression_level = d.level;
+        if !crate::engine::Method::choices(d.format).is_empty() {
+            self.settings.last_method = d.method.for_format(d.format).id().to_string();
+        }
 
         if d.each_name {
             let mut plans: Vec<(CreatePlan, Vec<crate::engine::InputFile>)> = Vec::new();
@@ -1120,12 +1156,12 @@ impl App {
             lead(ui, &p, tr!("A fast, native archive manager for Windows with a modern interface."));
             ui.add_space(2.0);
             card(ui, &p, |ui| {
-                kv_row(ui, &p, tr!("Opens"), "ZIP, ZIPX, 7z, RAR, TAR, GZ, BZ2, XZ, ZST, LZH, CAB, ISO");
-                kv_row(ui, &p, tr!("Creates"), "ZIP, ZIPX, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST");
+                kv_row(ui, &p, tr!("Opens"), "ZIP, ZIPX, 7z, RAR, TAR, GZ, BZ2, XZ, ZST, LZH, CAB, ISO, ALZ, EGG, ZPAQ");
+                kv_row(ui, &p, tr!("Creates"), "ZIP, ZIPX, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST, GZ, BZ2, XZ, ZST, LZH");
                 kv_row(ui, &p, tr!("License"), "GPL-3.0-or-later");
             });
             ui.add_space(2.0);
-            hint(ui, &p, tr!("Not supported: creating RAR archives, and opening ALZ, EGG or ZPAQ."));
+            hint(ui, &p, tr!("Not supported: creating RAR archives, and AZO compression in EGG archives."));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;

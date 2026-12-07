@@ -22,6 +22,7 @@ const LANG_EN_US: u16 = 0x0409;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon_art.rs");
+    bundle_langs();
 
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -138,4 +139,40 @@ fn png(size: u32, rgba: &[u8]) -> Vec<u8> {
         w.write_image_data(rgba).expect("png data");
     }
     buf
+}
+
+/// Compiles every `langs/*.lang` file into the program: `LANGS` holds the
+/// translations (file stem, text) and `TEMPLATE` the generated English.lang.
+fn bundle_langs() {
+    println!("cargo:rerun-if-changed=langs");
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("langs");
+    let mut langs: Vec<(String, PathBuf)> = Vec::new();
+    let mut template = None;
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("lang") {
+                continue;
+            }
+            println!("cargo:rerun-if-changed={}", p.display());
+            let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+            if stem == "English" {
+                template = Some(p);
+            } else {
+                langs.push((stem, p));
+            }
+        }
+    }
+    langs.sort();
+    let mut code = String::from("pub static LANGS: &[(&str, &str)] = &[\n");
+    for (stem, p) in &langs {
+        code.push_str(&format!("    ({stem:?}, include_str!({:?})),\n", p.display().to_string()));
+    }
+    code.push_str("];\n");
+    match template {
+        Some(p) => code.push_str(&format!("pub static TEMPLATE: &str = include_str!({:?});\n", p.display().to_string())),
+        None => code.push_str("pub static TEMPLATE: &str = \"\";\n"),
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("bundled_langs.rs");
+    std::fs::write(out, code).expect("write bundled_langs.rs");
 }

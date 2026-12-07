@@ -21,6 +21,9 @@ use superzip::installer::window::{self, Mode};
 use superzip::installer::{self, Options, Source};
 
 fn main() {
+    // Setup runs before SuperZip has settings: speak the Windows display
+    // language when a translation for it is bundled.
+    superzip::i18n::set_language(&superzip::i18n::system_language());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |f: &str| args.iter().any(|a| a.eq_ignore_ascii_case(f));
     let value = |f: &str| {

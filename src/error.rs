@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::{tr, trf};
+
 #[derive(Debug)]
 pub enum SzError {
     Io(std::io::Error),
@@ -33,6 +35,36 @@ impl fmt::Display for SzError {
             SzError::Other(m) => write!(f, "{m}"),
         }
     }
+}
+
+impl SzError {
+    /// The message in the interface language, for the GUI. `Display` stays
+    /// English: the command-line tool prints it and the app matches on it.
+    pub fn ui_text(&self) -> String {
+        ui_message(&self.to_string())
+    }
+}
+
+/// Translate an error message made by [`SzError`]'s `Display` (also after it
+/// was turned into a `String`, as job results are). Other text is returned
+/// unchanged. Keep the templates in step with `Display` above.
+pub fn ui_message(msg: &str) -> String {
+    if msg == "The password is incorrect." {
+        return tr!("The password is incorrect.").to_string();
+    }
+    if msg == "Cancelled" {
+        return tr!("Cancelled").to_string();
+    }
+    if msg == "File not found inside the archive" {
+        return tr!("File not found inside the archive").to_string();
+    }
+    if let Some(m) = msg.strip_prefix("Not supported: ") {
+        return trf!("Not supported: {}", m);
+    }
+    if let Some(m) = msg.strip_prefix("The file is broken: ") {
+        return trf!("The file is broken: {}", m);
+    }
+    msg.to_string()
 }
 
 impl std::error::Error for SzError {}

@@ -14,10 +14,10 @@ pub enum ScanVerdict {
 impl ScanVerdict {
     pub fn label(&self) -> &'static str {
         match self {
-            ScanVerdict::Clean => "No malware detected",
-            ScanVerdict::Detected => "Malware detected",
-            ScanVerdict::Unavailable => "Antimalware scanning is unavailable",
-            ScanVerdict::Failed => "The scan failed",
+            ScanVerdict::Clean => crate::tk!("No malware detected"),
+            ScanVerdict::Detected => crate::tk!("Malware detected"),
+            ScanVerdict::Unavailable => crate::tk!("Antimalware scanning is unavailable"),
+            ScanVerdict::Failed => crate::tk!("The scan failed"),
         }
     }
 }

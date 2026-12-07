@@ -12,15 +12,16 @@ use crate::settings::{
     Accent, Density, ListViewMode, OverwritePolicy, Settings, ThemeMode, ToolbarSize,
 };
 use crate::theme::Palette;
+use crate::{tk, tr, trf};
 
 const TABS: &[(&str, Icon)] = &[
-    ("General", Icon::Gear),
-    ("Appearance", Icon::Sun),
-    ("Extraction", Icon::Extract),
-    ("Compression", Icon::Archive),
-    ("View", Icon::Rows),
-    ("Advanced", Icon::Info),
-    ("Language", Icon::Documents),
+    (tk!("General"), Icon::Gear),
+    (tk!("Appearance"), Icon::Sun),
+    (tk!("Extraction"), Icon::Extract),
+    (tk!("Compression"), Icon::Archive),
+    (tk!("View"), Icon::Rows),
+    (tk!("Advanced"), Icon::Info),
+    (tk!("Language"), Icon::Documents),
 ];
 
 /// Preferred height of the scrolling content area; fixed so switching tabs
@@ -43,15 +44,15 @@ impl App {
         let mut tab = self.settings_tab.min(TABS.len() - 1);
         let content_h = content_height(ctx);
 
-        let head = DialogHead::icon(Icon::Gear).subtitle("Changes apply immediately");
-        let (closed, _) = dialog_with(ctx, "settings", "Settings", head, &p, 780.0, |ui| {
+        let head = DialogHead::icon(Icon::Gear).subtitle(tr!("Changes apply immediately"));
+        let (closed, _) = dialog_with(ctx, "settings", tr!("Settings"), head, &p, 780.0, |ui| {
             ui.horizontal_top(|ui| {
-                // ---- left navigation ----
-                ui.vertical(|ui| {
+                // ---- navigation (on the reading-start side) ----
+                ui.allocate_ui_with_layout(Vec2::new(168.0, content_h), crate::ui::top_down_start(), |ui| {
                     ui.set_width(168.0);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (i, (name, icon)) in TABS.iter().enumerate() {
-                        if nav_item(ui, &p, name, *icon, i == tab).clicked() {
+                        if nav_item(ui, &p, crate::i18n::t(name), *icon, i == tab).clicked() {
                             tab = i;
                         }
                     }
@@ -62,7 +63,7 @@ impl App {
                 ui.add_space(8.0);
 
                 // ---- content ----
-                ui.vertical(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), content_h), crate::ui::top_down_start(), |ui| {
                     ui.set_width(ui.available_width());
                     ui.set_height(content_h);
                     egui::ScrollArea::vertical()
@@ -70,11 +71,11 @@ impl App {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.add_space(2.0);
-                            ui.label(RichText::new(TABS[tab].0).size(17.0).strong().color(p.text));
+                            ui.label(RichText::new(crate::i18n::t(TABS[tab].0)).size(17.0).strong().color(p.text));
                             ui.add_space(2.0);
                             ui.spacing_mut().item_spacing.y = 8.0;
                             // Leave room for the scroll bar.
-                            ui.set_width(ui.available_width() - 14.0);
+                            ui.set_width((ui.available_width() - 14.0).max(0.0));
                             let s = &mut self.settings;
                             match tab {
                                 0 => general_tab(ui, &p, s, &mut changed),
@@ -93,12 +94,12 @@ impl App {
                 ui,
                 &p,
                 |ui| {
-                    if ghost_button(ui, &p, "Reset to defaults…").clicked() {
+                    if ghost_button(ui, &p, tr!("Reset to defaults…")).clicked() {
                         reset = true;
                     }
                 },
                 |ui| {
-                    if primary_action(ui, &p, "Done") {
+                    if primary_action(ui, &p, tr!("Done")) {
                         keep = false;
                     }
                 },
@@ -111,8 +112,8 @@ impl App {
         }
         if reset {
             self.confirm = Some(crate::app::Confirm {
-                title: "Reset Settings".into(),
-                message: "Do you want to reset all settings to their defaults?".into(),
+                title: tr!("Reset Settings").into(),
+                message: tr!("Do you want to reset all settings to their defaults?").into(),
                 action: crate::app::ConfirmAction::ResetSettings,
             });
         }
@@ -157,29 +158,29 @@ fn row(ui: &mut Ui, p: &Palette, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
         ui.label(RichText::new(label).size(13.0).color(p.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+        ui.with_layout(crate::ui::end_to_start(egui::Align::Center), add);
     });
 }
 
 fn general_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Startup", |ui| {
-        *changed |= super::check(ui, &mut s.show_start_screen, "Show the start screen when SuperZip starts")
+    group(ui, p, tr!("Startup"), |ui| {
+        *changed |= super::check(ui, &mut s.show_start_screen, tr!("Show the start screen when SuperZip starts"))
             .changed();
-        *changed |= super::check(ui, &mut s.exit_with_esc, "Esc closes the window").changed();
-        *changed |= super::check(ui, &mut s.confirm_delete, "Ask before deleting files").changed();
-        *changed |= super::check(ui, &mut s.remember_extract_settings, "Remember extraction settings")
-            .changed();
-    });
-    group(ui, p, "Window", |ui| {
-        *changed |= super::check(ui, &mut s.show_full_path_in_title, "Show the full path in the title bar")
-            .changed();
-        *changed |= super::check(ui, &mut s.auto_expand_tree, "Expand the folder tree automatically")
-            .changed();
-        *changed |= super::check(ui, &mut s.use_long_paths, "Handle paths longer than 260 characters")
+        *changed |= super::check(ui, &mut s.exit_with_esc, tr!("Esc closes the window")).changed();
+        *changed |= super::check(ui, &mut s.confirm_delete, tr!("Ask before deleting files")).changed();
+        *changed |= super::check(ui, &mut s.remember_extract_settings, tr!("Remember extraction settings"))
             .changed();
     });
-    group(ui, p, "Temporary files", |ui| {
-        *changed |= super::check(ui, &mut s.use_temp_dir, "Use a custom temporary folder")
+    group(ui, p, tr!("Window"), |ui| {
+        *changed |= super::check(ui, &mut s.show_full_path_in_title, tr!("Show the full path in the title bar"))
+            .changed();
+        *changed |= super::check(ui, &mut s.auto_expand_tree, tr!("Expand the folder tree automatically"))
+            .changed();
+        *changed |= super::check(ui, &mut s.use_long_paths, tr!("Handle paths longer than 260 characters"))
+            .changed();
+    });
+    group(ui, p, tr!("Temporary files"), |ui| {
+        *changed |= super::check(ui, &mut s.use_temp_dir, tr!("Use a custom temporary folder"))
             .changed();
         if s.use_temp_dir && super::path_input(ui, p, &mut s.temp_dir, "C:\\Temp\\SuperZip") {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -188,20 +189,20 @@ fn general_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
             }
         }
     });
-    group(ui, p, "Security", |ui| {
-        *changed |= super::check(ui, &mut s.scan_before_extract, "Scan for malware before extracting (AMSI)")
+    group(ui, p, tr!("Security"), |ui| {
+        *changed |= super::check(ui, &mut s.scan_before_extract, tr!("Scan for malware before extracting (AMSI)"))
             .changed();
         *changed |= super::check(ui, 
                 &mut s.ask_before_open_executable,
-                "Ask before running a program from an archive",
+                tr!("Ask before running a program from an archive"),
             )
             .changed();
-        hint(ui, p, "AMSI needs Windows 10 or 11 with an antivirus engine installed.");
+        hint(ui, p, tr!("AMSI needs Windows 10 or 11 with an antivirus engine installed."));
     });
 }
 
 fn appearance_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Theme", |ui| {
+    group(ui, p, tr!("Theme"), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
@@ -213,7 +214,7 @@ fn appearance_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Accent colour").size(13.0).color(p.text));
+            ui.label(RichText::new(tr!("Accent colour")).size(13.0).color(p.text));
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 8.0;
             for accent in Accent::ALL {
@@ -228,44 +229,44 @@ fn appearance_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool
                     ui.painter().circle_filled(rect.center(), 3.0, super::readable_on(col));
                 }
                 super::focus_ring(ui, &resp, rect);
-                if resp.on_hover_text(accent.label()).clicked() {
+                if resp.on_hover_text(crate::i18n::t(accent.label())).clicked() {
                     s.accent = *accent;
                     *changed = true;
                 }
             }
         });
     });
-    group(ui, p, "Text and density", |ui| {
-        row(ui, p, "Font size", |ui| {
+    group(ui, p, tr!("Text and density"), |ui| {
+        row(ui, p, tr!("Font size"), |ui| {
             *changed |= super::slider(ui, p, &mut s.font_scale, 0.85..=1.35, 0.05, 260.0, 44.0, |v| {
                 format!("{:.0}%", v * 100.0)
             });
         });
-        row(ui, p, "Row density", |ui| {
+        row(ui, p, tr!("Row density"), |ui| {
             *changed |= segmented(
                 ui,
                 p,
                 &mut s.density,
-                &[(Density::Comfortable, Density::Comfortable.label()), (Density::Compact, Density::Compact.label())],
+                &[(Density::Comfortable, crate::i18n::t(Density::Comfortable.label())), (Density::Compact, crate::i18n::t(Density::Compact.label()))],
             );
         });
-        *changed |= super::check(ui, &mut s.use_system_font, "Use the system UI font").changed();
-        hint(ui, p, "Font changes apply the next time SuperZip starts.");
+        *changed |= super::check(ui, &mut s.use_system_font, tr!("Use the system UI font")).changed();
+        hint(ui, p, tr!("Font changes apply the next time SuperZip starts."));
     });
-    group(ui, p, "Motion", |ui| {
-        row(ui, p, "Animations", |ui| {
+    group(ui, p, tr!("Motion"), |ui| {
+        row(ui, p, tr!("Animations"), |ui| {
             let opts: Vec<(crate::settings::Motion, &str)> =
-                crate::settings::Motion::ALL.iter().map(|m| (*m, m.label())).collect();
+                crate::settings::Motion::ALL.iter().map(|m| (*m, crate::i18n::t(m.label()))).collect();
             *changed |= segmented(ui, p, &mut s.motion, &opts);
         });
-        hint(ui, p, "Reduced keeps fades but removes movement. Off makes every change instant.");
+        hint(ui, p, tr!("Reduced keeps fades but removes movement. Off makes every change instant."));
     });
 }
 
 /// Theme picker tile with a miniature window preview.
 fn theme_tile(ui: &mut Ui, p: &Palette, mode: ThemeMode, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(120.0, 84.0), egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, mode.label()));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, crate::i18n::t(mode.label())));
     let h = anim::hover_t(ui.ctx(), resp.id.with("hov"), resp.hovered());
     let s = anim::hover_t(ui.ctx(), resp.id.with("sel"), selected);
     let r = egui::CornerRadius::same(10);
@@ -307,7 +308,7 @@ fn theme_tile(ui: &mut Ui, p: &Palette, mode: ThemeMode, selected: bool) -> egui
     ui.painter().text(
         egui::pos2(rect.center().x, rect.max.y - 14.0),
         egui::Align2::CENTER_CENTER,
-        mode.label(),
+        crate::i18n::t(mode.label()),
         egui::FontId::proportional(12.0),
         anim::lerp_color(p.text_muted, p.text, s.max(h)),
     );
@@ -316,34 +317,34 @@ fn theme_tile(ui: &mut Ui, p: &Palette, mode: ThemeMode, selected: bool) -> egui
 }
 
 fn extraction_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Behaviour", |ui| {
+    group(ui, p, tr!("Behaviour"), |ui| {
         *changed |= super::check(ui, 
                 &mut s.smart_single_root,
-                "\u{201c}Extract Here (Smart)\u{201d} makes a folder unless there is a single root",
+                tr!("\u{201c}Extract Here (Smart)\u{201d} makes a folder unless there is a single root"),
             )
             .changed();
-        *changed |= super::check(ui, &mut s.open_folder_after_extract, "Open the folder after extracting")
+        *changed |= super::check(ui, &mut s.open_folder_after_extract, tr!("Open the folder after extracting"))
             .changed();
-        *changed |= super::check(ui, &mut s.close_progress_after_done, "Close the progress window when done")
+        *changed |= super::check(ui, &mut s.close_progress_after_done, tr!("Close the progress window when done"))
             .changed();
-        *changed |= super::check(ui, &mut s.parallel_extract, "Extract in parallel when possible")
+        *changed |= super::check(ui, &mut s.parallel_extract, tr!("Extract in parallel when possible"))
             .changed();
-        *changed |= super::check(ui, &mut s.tgz_as_solid, "Open TGZ / TBZ files as one archive")
+        *changed |= super::check(ui, &mut s.tgz_as_solid, tr!("Open TGZ / TBZ files as one archive"))
             .changed();
-        *changed |= super::check(ui, &mut s.delete_to_recycle, "Move deleted files to the Recycle Bin")
+        *changed |= super::check(ui, &mut s.delete_to_recycle, tr!("Move deleted files to the Recycle Bin"))
             .changed();
     });
-    group(ui, p, "File names", |ui| {
-        row(ui, p, "Default code page", |ui| {
+    group(ui, p, tr!("File names"), |ui| {
+        row(ui, p, tr!("Default code page"), |ui| {
             let current = crate::engine::text::CODEPAGES
                 .iter()
                 .find(|(c, _)| *c == s.default_codepage)
-                .map(|(_, l)| *l)
-                .unwrap_or("Auto-detect");
+                .map(|(_, l)| crate::i18n::t(l))
+                .unwrap_or(tr!("Auto-detect"));
             combo(ui, p, "cp", current, 260.0, |ui| {
                 for (code, label) in crate::engine::text::CODEPAGES {
                     if ui
-                        .selectable_value(&mut s.default_codepage, code.to_string(), *label)
+                        .selectable_value(&mut s.default_codepage, code.to_string(), crate::i18n::t(label))
                         .clicked()
                     {
                         *changed = true;
@@ -351,12 +352,12 @@ fn extraction_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool
                 }
             });
         });
-        *changed |= super::check(ui, &mut s.auto_detect_codepage, "Detect the code page automatically")
+        *changed |= super::check(ui, &mut s.auto_detect_codepage, tr!("Detect the code page automatically"))
             .changed();
     });
-    group(ui, p, "Existing files", |ui| {
-        row(ui, p, "When a file already exists", |ui| {
-            combo(ui, p, "ow2", s.last_overwrite.label(), 220.0, |ui| {
+    group(ui, p, tr!("Existing files"), |ui| {
+        row(ui, p, tr!("When a file already exists"), |ui| {
+            combo(ui, p, "ow2", crate::i18n::t(s.last_overwrite.label()), 220.0, |ui| {
                 for policy in [
                     OverwritePolicy::Ask,
                     OverwritePolicy::Overwrite,
@@ -364,7 +365,7 @@ fn extraction_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool
                     OverwritePolicy::Rename,
                 ] {
                     if ui
-                        .selectable_value(&mut s.last_overwrite, policy, policy.label())
+                        .selectable_value(&mut s.last_overwrite, policy, crate::i18n::t(policy.label()))
                         .clicked()
                     {
                         *changed = true;
@@ -376,92 +377,92 @@ fn extraction_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool
 }
 
 fn compression_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Defaults", |ui| {
-        row(ui, p, "Compression level", |ui| {
+    group(ui, p, tr!("Defaults"), |ui| {
+        row(ui, p, tr!("Compression level"), |ui| {
             *changed |= super::slider(ui, p, &mut s.compression_level, 0..=9, 1.0, 260.0, 44.0, |v| {
                 format!("{v:.0}")
             });
         });
-        *changed |= super::check(ui, &mut s.test_after_compress, "Test the archive after compression")
+        *changed |= super::check(ui, &mut s.test_after_compress, tr!("Test the archive after compression"))
             .changed();
-        *changed |= super::check(ui, &mut s.delete_src_after_compress, "Delete the source files after archiving")
-            .changed();
-    });
-    group(ui, p, "ZIP options", |ui| {
-        *changed |= super::check(ui, &mut s.use_utf8_names, "Store file names as Unicode (UTF-8)")
-            .changed();
-        *changed |= super::check(ui, &mut s.force_zip64, "Always use the ZIP64 format (not recommended)")
+        *changed |= super::check(ui, &mut s.delete_src_after_compress, tr!("Delete the source files after archiving"))
             .changed();
     });
-    group(ui, p, "Exclusions", |ui| {
-        *changed |= super::check(ui, &mut s.exclude_junk, "Leave out junk files such as Thumbs.db")
+    group(ui, p, tr!("ZIP options"), |ui| {
+        *changed |= super::check(ui, &mut s.use_utf8_names, tr!("Store file names as Unicode (UTF-8)"))
+            .changed();
+        *changed |= super::check(ui, &mut s.force_zip64, tr!("Always use the ZIP64 format (not recommended)"))
+            .changed();
+    });
+    group(ui, p, tr!("Exclusions"), |ui| {
+        *changed |= super::check(ui, &mut s.exclude_junk, tr!("Leave out junk files such as Thumbs.db"))
             .changed();
         if s.exclude_junk {
             *changed |= text_input(ui, p, &mut s.exclude_filter, f32::INFINITY, "Thumbs.db;.DS_Store;*.tmp").changed();
-            hint(ui, p, "Separate patterns with ';'. Wildcards * and ? are supported.");
+            hint(ui, p, tr!("Separate patterns with ';'. Wildcards * and ? are supported."));
         }
     });
 }
 
 fn view_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "File list", |ui| {
-        row(ui, p, "Layout", |ui| {
+    group(ui, p, tr!("File list"), |ui| {
+        row(ui, p, tr!("Layout"), |ui| {
             let opts: Vec<(ListViewMode, &str)> = vec![
-                (ListViewMode::Details, "Details"),
-                (ListViewMode::SmallIcons, "Small"),
-                (ListViewMode::MediumIcons, "Medium"),
-                (ListViewMode::LargeIcons, "Large"),
-                (ListViewMode::ExtraLargeIcons, "Extra large"),
+                (ListViewMode::Details, tr!("Details")),
+                (ListViewMode::SmallIcons, tr!("Small")),
+                (ListViewMode::MediumIcons, tr!("Medium")),
+                (ListViewMode::LargeIcons, tr!("Large")),
+                (ListViewMode::ExtraLargeIcons, tr!("Extra large")),
             ];
             if segmented(ui, p, &mut s.list_view, &opts) {
                 s.icon_size = s.list_view.canonical_size();
                 *changed = true;
             }
         });
-        row(ui, p, "Double-clicking a file", |ui| {
+        row(ui, p, tr!("Double-clicking a file"), |ui| {
             use crate::settings::DoubleClick;
             *changed |= segmented(
                 ui,
                 p,
                 &mut s.double_click,
-                &[(DoubleClick::Preview, DoubleClick::Preview.label()), (DoubleClick::Open, DoubleClick::Open.label())],
+                &[(DoubleClick::Preview, crate::i18n::t(DoubleClick::Preview.label())), (DoubleClick::Open, crate::i18n::t(DoubleClick::Open.label()))],
             );
         });
-        *changed |= super::check(ui, &mut s.show_grid, "Show gridlines in details view").changed();
-        *changed |= super::check(ui, &mut s.full_row_select, "Select the full row").changed();
-        *changed |= super::check(ui, &mut s.single_click_open, "Single-click to open an item").changed();
-        *changed |= super::check(ui, &mut s.show_dotdot, "Show the [..] parent folder").changed();
-        *changed |= super::check(ui, &mut s.show_folder_size, "Show folder sizes")
+        *changed |= super::check(ui, &mut s.show_grid, tr!("Show gridlines in details view")).changed();
+        *changed |= super::check(ui, &mut s.full_row_select, tr!("Select the full row")).changed();
+        *changed |= super::check(ui, &mut s.single_click_open, tr!("Single-click to open an item")).changed();
+        *changed |= super::check(ui, &mut s.show_dotdot, tr!("Show the [..] parent folder")).changed();
+        *changed |= super::check(ui, &mut s.show_folder_size, tr!("Show folder sizes"))
             .changed();
-        *changed |= super::check(ui, &mut s.show_thumbnails, "Show image thumbnails in icon views")
+        *changed |= super::check(ui, &mut s.show_thumbnails, tr!("Show image thumbnails in icon views"))
             .changed();
     });
-    group(ui, p, "Columns", |ui| {
+    group(ui, p, tr!("Columns"), |ui| {
         let (mut c1, mut c2) = (false, false);
         super::two_columns(
             ui,
             |ui| {
-                c1 |= super::check(ui, &mut s.columns.compressed, "Compressed size").changed();
-                c1 |= super::check(ui, &mut s.columns.original, "Original size").changed();
-                c1 |= super::check(ui, &mut s.columns.kind, "File type").changed();
-                c1 |= super::check(ui, &mut s.columns.modified, "Date modified").changed();
-                c1 |= super::check(ui, &mut s.columns.method, "Compression method").changed();
+                c1 |= super::check(ui, &mut s.columns.compressed, tr!("Compressed size")).changed();
+                c1 |= super::check(ui, &mut s.columns.original, tr!("Original size")).changed();
+                c1 |= super::check(ui, &mut s.columns.kind, tr!("File type")).changed();
+                c1 |= super::check(ui, &mut s.columns.modified, tr!("Date modified")).changed();
+                c1 |= super::check(ui, &mut s.columns.method, tr!("Compression method")).changed();
             },
             |ui| {
-                c2 |= super::check(ui, &mut s.columns.encryption, "Encryption method").changed();
-                c2 |= super::check(ui, &mut s.columns.crc, "CRC").changed();
-                c2 |= super::check(ui, &mut s.columns.attributes, "File attributes").changed();
-                c2 |= super::check(ui, &mut s.columns.comment, "File comment").changed();
-                c2 |= super::check(ui, &mut s.columns.folder_path, "Path").changed();
+                c2 |= super::check(ui, &mut s.columns.encryption, tr!("Encryption method")).changed();
+                c2 |= super::check(ui, &mut s.columns.crc, tr!("CRC")).changed();
+                c2 |= super::check(ui, &mut s.columns.attributes, tr!("File attributes")).changed();
+                c2 |= super::check(ui, &mut s.columns.comment, tr!("File comment")).changed();
+                c2 |= super::check(ui, &mut s.columns.folder_path, tr!("Path")).changed();
             },
         );
         *changed |= c1 | c2;
     });
-    group(ui, p, "Panels", |ui| {
-        row(ui, p, "Toolbar", |ui| {
+    group(ui, p, tr!("Panels"), |ui| {
+        row(ui, p, tr!("Toolbar"), |ui| {
             let opts: Vec<(ToolbarSize, &str)> = [ToolbarSize::Large, ToolbarSize::Small, ToolbarSize::Hidden]
                 .into_iter()
-                .map(|v| (v, v.label()))
+                .map(|v| (v, crate::i18n::t(v.label())))
                 .collect();
             *changed |= segmented(ui, p, &mut s.show_toolbar, &opts);
         });
@@ -469,34 +470,34 @@ fn view_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
         super::two_columns(
             ui,
             |ui| {
-                c1 |= super::check(ui, &mut s.show_tree, "Folder tree").changed();
-                c1 |= super::check(ui, &mut s.show_preview, "Preview pane").changed();
+                c1 |= super::check(ui, &mut s.show_tree, tr!("Folder tree")).changed();
+                c1 |= super::check(ui, &mut s.show_preview, tr!("Preview pane")).changed();
             },
             |ui| {
-                c2 |= super::check(ui, &mut s.show_comment_pane, "Archive comment").changed();
-                c2 |= super::check(ui, &mut s.show_status_bar, "Status bar").changed();
+                c2 |= super::check(ui, &mut s.show_comment_pane, tr!("Archive comment")).changed();
+                c2 |= super::check(ui, &mut s.show_status_bar, tr!("Status bar")).changed();
             },
         );
         *changed |= c1 | c2;
-        *changed |= super::check(ui, &mut s.localize_filenames, "Use localised file type names")
+        *changed |= super::check(ui, &mut s.localize_filenames, tr!("Use localised file type names"))
             .changed();
     });
 }
 
 fn advanced_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Interface", |ui| {
-        *changed |= super::check(ui, &mut s.minimize_to_tray, "Minimise to the system tray")
+    group(ui, p, tr!("Interface"), |ui| {
+        *changed |= super::check(ui, &mut s.minimize_to_tray, tr!("Minimise to the system tray"))
             .changed();
-        *changed |= super::check(ui, &mut s.low_priority, "Run compression at low priority")
+        *changed |= super::check(ui, &mut s.low_priority, tr!("Run compression at low priority"))
             .changed();
     });
-    group(ui, p, "Performance", |ui| {
-        *changed |= super::check(ui, &mut s.preallocate, "Pre-allocate disk space for output files")
+    group(ui, p, tr!("Performance"), |ui| {
+        *changed |= super::check(ui, &mut s.preallocate, tr!("Pre-allocate disk space for output files"))
             .changed();
-        hint(ui, p, "Extra single-file compressors are recognised by their magic bytes.");
+        hint(ui, p, tr!("Extra single-file compressors are recognised by their magic bytes."));
     });
-    group(ui, p, "Recent files", |ui| {
-        row(ui, p, "Remember up to", |ui| {
+    group(ui, p, tr!("Recent files"), |ui| {
+        row(ui, p, tr!("Remember up to"), |ui| {
             *changed |= super::slider(ui, p, &mut s.recent_limit, 0..=30, 1.0, 260.0, 44.0, |v| {
                 format!("{v:.0}")
             });
@@ -504,15 +505,15 @@ fn advanced_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) 
         ui.horizontal(|ui| {
             let n = s.recent.len();
             ui.add_enabled_ui(n > 0, |ui| {
-                if ghost_button(ui, p, "Clear the list").clicked() {
+                if ghost_button(ui, p, tr!("Clear the list")).clicked() {
                     s.recent.clear();
                     *changed = true;
                 }
             });
-            hint(ui, p, &format!("{n} file(s) in the list"));
+            hint(ui, p, &trf!("{} file(s) in the list", n));
         });
     });
-    group(ui, p, "Configuration folder", |ui| {
+    group(ui, p, tr!("Configuration folder"), |ui| {
         ui.add(
             egui::Label::new(
                 RichText::new(Settings::config_dir().display().to_string())
@@ -523,12 +524,12 @@ fn advanced_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) 
             .wrap(),
         );
         ui.horizontal(|ui| {
-            if ghost_button(ui, p, "Open folder").clicked() {
+            if ghost_button(ui, p, tr!("Open folder")).clicked() {
                 let dir = Settings::config_dir();
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = crate::app::open_in_explorer(&dir);
             }
-            if ghost_button(ui, p, "Save now").clicked() {
+            if ghost_button(ui, p, tr!("Save now")).clicked() {
                 s.save();
             }
         });
@@ -536,26 +537,37 @@ fn advanced_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) 
 }
 
 fn language_tab(ui: &mut Ui, p: &Palette, s: &mut Settings, changed: &mut bool) {
-    group(ui, p, "Interface language", |ui| {
-        let langs = crate::i18n::available();
-        for lang in &langs {
-            if super::choice(ui, p, s.language == *lang, lang, None).clicked() && s.language != *lang {
-                s.language = lang.clone();
+    group(ui, p, tr!("Interface language"), |ui| {
+        for lang in crate::i18n::available() {
+            let selected = s.language.eq_ignore_ascii_case(&lang.name);
+            let desc = if lang.bundled { None } else { Some(tr!("From the langs folder")) };
+            if super::choice(ui, p, selected, &lang.label(), desc).clicked() && !selected {
+                s.language = lang.name.clone();
                 *changed = true;
             }
         }
-        hint(ui, p, "Restart SuperZip to apply a new language.");
+        hint(ui, p, tr!("The new language applies right away."));
     });
-    group(ui, p, "Translations", |ui| {
+    group(ui, p, tr!("Translations"), |ui| {
         hint(
             ui,
             p,
-            "Translation files use the .lang format and live in the langs folder inside the configuration folder.",
+            tr!("Translation files use the .lang format. Put new or corrected ones in the langs folder inside the configuration folder; a file there replaces the built-in translation of the same name. Start from the English.lang template, which lists every interface string."),
         );
-        if ghost_button(ui, p, "Open the langs folder").clicked() {
-            let dir = Settings::config_dir().join("langs");
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = crate::app::open_in_explorer(&dir);
-        }
+        ui.horizontal(|ui| {
+            if ghost_button(ui, p, tr!("Open the langs folder")).clicked() {
+                let dir = crate::i18n::user_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = crate::app::open_in_explorer(&dir);
+            }
+            if ghost_button(ui, p, tr!("Save the English.lang template")).clicked() {
+                let dir = crate::i18n::user_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join("English.lang");
+                if std::fs::write(&path, crate::i18n::template()).is_ok() {
+                    let _ = crate::app::open_in_explorer(&dir);
+                }
+            }
+        });
     });
 }

@@ -6,6 +6,7 @@ use std::thread;
 
 use crate::engine::{ArchiveInfo, CreatePlan, ExtractPlan, InputFile, Job, Progress, Stats};
 use crate::SzError;
+use crate::tr;
 
 /// Spawn `f` with a fresh [`Job`] and return the shared progress object.
 pub fn spawn<F>(title: &str, f: F) -> Arc<Progress>
@@ -33,21 +34,21 @@ where
 /// Extract in the background.
 pub fn spawn_extract(info: Arc<ArchiveInfo>, plan: ExtractPlan) -> Arc<Progress> {
     let title = if plan.all {
-        "Extracting"
+        tr!("Extracting")
     } else {
-        "Extracting selected files"
+        tr!("Extracting selected files")
     };
     spawn(title, move |job| crate::engine::extract(&info, &plan, &job))
 }
 
 /// Test in the background.
 pub fn spawn_test(info: Arc<ArchiveInfo>) -> Arc<Progress> {
-    spawn("Testing archive", move |job| crate::engine::test(&info, &job))
+    spawn(tr!("Testing archive"), move |job| crate::engine::test(&info, &job))
 }
 
 /// Create one archive per input ("Compress to each file name").
 pub fn spawn_create_each(plans: Vec<(CreatePlan, Vec<InputFile>)>) -> Arc<Progress> {
-    spawn("Archiving", move |job| {
+    spawn(tr!("Archiving"), move |job| {
         let mut total = Stats::default();
         for (plan, inputs) in plans {
             job.check()?;
@@ -62,7 +63,7 @@ pub fn spawn_create_each(plans: Vec<(CreatePlan, Vec<InputFile>)>) -> Arc<Progre
 /// Create a single archive in the background.
 pub fn spawn_create(plan: CreatePlan, inputs: Vec<InputFile>) -> Arc<Progress> {
     let target = plan.target.clone();
-    spawn("Archiving", move |job| {
+    spawn(tr!("Archiving"), move |job| {
         let stats = crate::engine::create(&plan, &inputs, &job)?;
         if plan.test_after {
             let ctx = crate::engine::ReadCtx::default();

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::app::{App, PasswordRequest};
 use crate::engine::recover::RecoverOptions;
+use crate::{tk, tr, trf};
 
 impl App {
     pub fn open_passman(&mut self) {
@@ -34,40 +35,40 @@ impl App {
 
         if d.needs_master && !d.unlocked {
             let mut reset = false;
-            let head = DialogHead::icon(Icon::Lock).subtitle("Locked with a master password");
+            let head = DialogHead::icon(Icon::Lock).subtitle(tr!("Locked with a master password"));
             let (closed, _) =
-                dialog_with(ctx, "passman_master", "Password Manager", head, &p, 440.0, |ui| {
-                    field(ui, &p, "Master password", None, |ui| {
+                dialog_with(ctx, "passman_master", tr!("Password Manager"), head, &p, 440.0, |ui| {
+                    field(ui, &p, tr!("Master password"), None, |ui| {
                         let resp = password_input(
                             ui,
                             &p,
                             &mut d.master,
                             &mut d.show_values,
                             f32::INFINITY,
-                            "Enter the master password",
+                            tr!("Enter the master password"),
                         );
                         autofocus(ui, &resp);
                     });
                     if let Some(err) = &d.master_error {
                         notice(ui, &p, Tone::Danger, err);
                     }
-                    hint(ui, &p, "Forgot it? Reset deletes the vault and every stored password.");
+                    hint(ui, &p, tr!("Forgot it? Reset deletes the vault and every stored password."));
                     dialog_footer_split(
                         ui,
                         &p,
                         |ui| {
-                            if ghost_button(ui, &p, "Reset vault")
-                                .on_hover_text("Delete every stored password and the master password")
+                            if ghost_button(ui, &p, tr!("Reset vault"))
+                                .on_hover_text(tr!("Delete every stored password and the master password"))
                                 .clicked()
                             {
                                 reset = true;
                             }
                         },
                         |ui| {
-                            if primary_action(ui, &p, "Unlock") {
+                            if primary_action(ui, &p, tr!("Unlock")) {
                                 action = Some(1);
                             }
-                            if ghost_button(ui, &p, "Cancel").clicked() {
+                            if ghost_button(ui, &p, tr!("Cancel")).clicked() {
                                 action = Some(3);
                             }
                         },
@@ -88,7 +89,7 @@ impl App {
                         self.passman_master = Some(d.master.clone());
                         d.master_error = None;
                     }
-                    None => d.master_error = Some("Invalid master password".into()),
+                    None => d.master_error = Some(tr!("Invalid master password").into()),
                 },
                 Some(2) => {
                     let _ = std::fs::remove_file(crate::passman::Vault::path());
@@ -109,29 +110,29 @@ impl App {
         }
 
         let subtitle = match d.entries.len() {
-            0 => "No saved passwords".to_string(),
-            1 => "1 saved password".to_string(),
-            n => format!("{n} saved passwords"),
+            0 => tr!("No saved passwords").to_string(),
+            1 => tr!("1 saved password").to_string(),
+            n => trf!("{} saved passwords", n),
         };
         let head = DialogHead::icon(Icon::Lock).subtitle(&subtitle);
-        let (closed, _) = dialog_with(ctx, "passman", "Password Manager", head, &p, 600.0, |ui| {
+        let (closed, _) = dialog_with(ctx, "passman", tr!("Password Manager"), head, &p, 600.0, |ui| {
             if !d.has_master {
                 notice(
                     ui,
                     &p,
                     Tone::Warning,
-                    "Passwords are stored unencrypted until you set a master password.",
+                    tr!("Passwords are stored unencrypted until you set a master password."),
                 );
             }
             // Toolbar above the list.
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!editing, |ui| {
-                    if ghost_button(ui, &p, "+  Add password").clicked() {
+                    if ghost_button(ui, &p, tr!("+  Add password")).clicked() {
                         action = Some(12);
                     }
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    super::check(ui, &mut d.show_values, "Show passwords");
+                ui.with_layout(crate::ui::end_to_start(egui::Align::Center), |ui| {
+                    super::check(ui, &mut d.show_values, tr!("Show passwords"));
                 });
             });
             egui::Frame::new()
@@ -150,14 +151,14 @@ impl App {
                         ui.painter().text(
                             egui::pos2(c.x, c.y - 9.0),
                             egui::Align2::CENTER_CENTER,
-                            "No saved passwords",
+                            tr!("No saved passwords"),
                             egui::FontId::proportional(13.5),
                             p.text,
                         );
                         ui.painter().text(
                             egui::pos2(c.x, c.y + 11.0),
                             egui::Align2::CENTER_CENTER,
-                            "Click \u{201c}Add password\u{201d} to save one.",
+                            tr!("Click \u{201c}Add password\u{201d} to save one."),
                             egui::FontId::proportional(12.0),
                             p.text_faint,
                         );
@@ -180,7 +181,7 @@ impl App {
                                 let fill = if active { p.selection } else { anim::with_alpha(p.hover, t) };
                                 ui.painter().rect_filled(rect, egui::CornerRadius::same(7), fill);
                                 let (name, color) = if e.display.is_empty() {
-                                    ("Unnamed", p.text_faint)
+                                    (tr!("Unnamed"), p.text_faint)
                                 } else {
                                     (e.display.as_str(), p.text)
                                 };
@@ -205,7 +206,7 @@ impl App {
                                 );
                                 // Row actions: fade in on hover, always reachable.
                                 for (k, (icon, tip, danger)) in
-                                    [(Icon::Edit, "Edit", false), (Icon::Close, "Delete", true)]
+                                    [(Icon::Edit, tr!("Edit"), false), (Icon::Close, tr!("Delete"), true)]
                                         .into_iter()
                                         .enumerate()
                                 {
@@ -243,11 +244,11 @@ impl App {
                         });
                 });
             if editing {
-                group(ui, &p, "Edit password", |ui| {
+                group(ui, &p, tr!("Edit password"), |ui| {
                     two_columns(
                         ui,
                         |ui| {
-                            field(ui, &p, "Password", None, |ui| {
+                            field(ui, &p, tr!("Password"), None, |ui| {
                                 let resp = password_input(
                                     ui,
                                     &p,
@@ -260,17 +261,17 @@ impl App {
                             });
                         },
                         |ui| {
-                            field(ui, &p, "Display name (optional)", None, |ui| {
-                                text_input(ui, &p, &mut d.edit_display, f32::INFINITY, "e.g. Work archives");
+                            field(ui, &p, tr!("Display name (optional)"), None, |ui| {
+                                text_input(ui, &p, &mut d.edit_display, f32::INFINITY, tr!("e.g. Work archives"));
                             });
                         },
                     );
                     ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if primary_action(ui, &p, "Save") {
+                        ui.with_layout(crate::ui::end_to_start(egui::Align::Center), |ui| {
+                            if primary_action(ui, &p, tr!("Save")) {
                                 action = Some(10);
                             }
-                            if ghost_button(ui, &p, "Cancel").clicked() {
+                            if ghost_button(ui, &p, tr!("Cancel")).clicked() {
                                 action = Some(11);
                             }
                         });
@@ -281,20 +282,20 @@ impl App {
                 ui,
                 &p,
                 |ui| {
-                    let label = if d.has_master { "Change master password…" } else { "Set master password…" };
+                    let label = if d.has_master { tr!("Change master password…") } else { tr!("Set master password…") };
                     if ghost_button(ui, &p, label).clicked() {
                         action = Some(13);
                     }
-                    if d.has_master && ghost_button(ui, &p, "Remove master password").clicked() {
+                    if d.has_master && ghost_button(ui, &p, tr!("Remove master password")).clicked() {
                         action = Some(14);
                     }
                 },
                 |ui| {
                     // While editing, Enter belongs to the edit form's Save.
                     let close = if editing {
-                        primary_button(ui, &p, "Done").clicked()
+                        primary_button(ui, &p, tr!("Done")).clicked()
                     } else {
-                        primary_action(ui, &p, "Done")
+                        primary_action(ui, &p, tr!("Done"))
                     };
                     if close {
                         keep = false;
@@ -338,9 +339,9 @@ impl App {
             Some(13) => {
                 self.dialogs.passman = Some(d);
                 self.dialogs.password = Some(crate::app::PasswordDlg {
-                    title: "Set Master Password".into(),
+                    title: tr!("Set Master Password").into(),
                     description:
-                        "Enter a master password for the password manager. At least 8 characters are recommended."
+                        tr!("Enter a master password for the password manager. At least 8 characters are recommended.")
                             .into(),
                     value: String::new(),
                     confirm: String::new(),
@@ -423,42 +424,42 @@ impl App {
             .as_ref()
             .and_then(|i| i.path.file_name())
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "No archive open".into());
+            .unwrap_or_else(|| tr!("No archive open").into());
         let head = DialogHead::icon(Icon::Lock).subtitle(&subtitle);
-        let (closed, _) = dialog_with(ctx, "recover", "Password Recovery", head, &p, 560.0, |ui| {
+        let (closed, _) = dialog_with(ctx, "recover", tr!("Password Recovery"), head, &p, 560.0, |ui| {
             if info.is_none() {
-                notice(ui, &p, Tone::Warning, "Open an encrypted archive before starting the recovery.");
+                notice(ui, &p, Tone::Warning, tr!("Open an encrypted archive before starting the recovery."));
             }
             ui.add_enabled_ui(!d.running, |ui| {
-                group(ui, &p, "Characters to try", |ui| {
+                group(ui, &p, tr!("Characters to try"), |ui| {
                     two_columns(
                         ui,
                         |ui| {
-                            super::check(ui, &mut d.digits, "Digits (0–9)");
-                            super::check(ui, &mut d.lower, "Lowercase (a–z)");
-                            super::check(ui, &mut d.upper, "Uppercase (A–Z)");
+                            super::check(ui, &mut d.digits, tr!("Digits (0–9)"));
+                            super::check(ui, &mut d.lower, tr!("Lowercase (a–z)"));
+                            super::check(ui, &mut d.upper, tr!("Uppercase (A–Z)"));
                         },
                         |ui| {
-                            super::check(ui, &mut d.symbols, "Symbols (!@#$…)");
-                            super::check(ui, &mut d.space, "Space");
+                            super::check(ui, &mut d.symbols, tr!("Symbols (!@#$…)"));
+                            super::check(ui, &mut d.space, tr!("Space"));
                         },
                     );
                 });
                 two_columns(
                     ui,
                     |ui| {
-                        field(ui, &p, "Password length", None, |ui| {
+                        field(ui, &p, tr!("Password length"), None, |ui| {
                             super::slider(ui, &p, &mut d.min_len, 1..=8, 1.0, f32::INFINITY, 64.0, |n| {
-                                format!("min {n:.0}")
+                                trf!("min {}", format!("{n:.0}"))
                             });
                             super::slider(ui, &p, &mut d.max_len, 1..=8, 1.0, f32::INFINITY, 64.0, |n| {
-                                format!("max {n:.0}")
+                                trf!("max {}", format!("{n:.0}"))
                             });
                         });
                     },
                     |ui| {
-                        field(ui, &p, "Known prefix", Some("Characters the password starts with."), |ui| {
-                            text_input(ui, &p, &mut d.prefix, f32::INFINITY, "e.g. http://");
+                        field(ui, &p, tr!("Known prefix"), Some(tr!("Characters the password starts with.")), |ui| {
+                            text_input(ui, &p, &mut d.prefix, f32::INFINITY, tr!("e.g. http://"));
                         });
                     },
                 );
@@ -472,10 +473,10 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Password found:").size(12.5).color(p.text));
+                            ui.label(RichText::new(tr!("Password found:")).size(12.5).color(p.text));
                             ui.label(RichText::new(found).size(15.0).strong().monospace().color(p.text));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ghost_button(ui, &p, "Copy").clicked() {
+                            ui.with_layout(crate::ui::end_to_start(egui::Align::Center), |ui| {
+                                if ghost_button(ui, &p, tr!("Copy")).clicked() {
                                     copy = true;
                                 }
                             });
@@ -485,7 +486,7 @@ impl App {
             if d.running {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Trying passwords…").size(12.5).color(p.text_muted));
+                    ui.label(RichText::new(tr!("Trying passwords…")).size(12.5).color(p.text_muted));
                 });
             }
             dialog_footer_split(
@@ -493,7 +494,7 @@ impl App {
                 &p,
                 |ui| {
                     ui.label(
-                        RichText::new(format!("{} candidates", group_digits(keyspace)))
+                        RichText::new(trf!("{} candidates", group_digits(keyspace)))
                             .size(12.0)
                             .color(p.text_faint),
                     );
@@ -501,16 +502,16 @@ impl App {
                 |ui| {
                     if !d.running {
                         ui.add_enabled_ui(info.is_some() && keyspace > 0, |ui| {
-                            if primary_action(ui, &p, "Start") {
+                            if primary_action(ui, &p, tr!("Start")) {
                                 start = true;
                             }
                         });
-                    } else if super::danger_button(ui, &p, "Stop").clicked() {
+                    } else if super::danger_button(ui, &p, tr!("Stop")).clicked() {
                         if let Some(job) = &self.job {
                             job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
                         }
                     }
-                    if ghost_button(ui, &p, "Close").clicked() {
+                    if ghost_button(ui, &p, tr!("Close")).clicked() {
                         keep = false;
                     }
                 },
@@ -558,7 +559,7 @@ impl App {
                 d.running = true;
                 d.found = None;
                 let info2 = info.clone();
-                self.start_job(crate::app::JobKind::Recover, "Recovering", move |job| {
+                self.start_job(crate::app::JobKind::Recover, tr!("Recovering"), move |job| {
                     let found = crate::engine::recover::recover(&info2, &opts, &job)?;
                     if let Ok(mut g) = slot.lock() {
                         *g = found.clone();
@@ -588,25 +589,25 @@ impl App {
         let mut start = false;
         let mut browse = false;
 
-        let head = DialogHead::icon(Icon::Test).subtitle("Rebuild a damaged ZIP file's index");
-        let (closed, _) = dialog_with(ctx, "repair", "Repair Archive", head, &p, 540.0, |ui| {
+        let head = DialogHead::icon(Icon::Test).subtitle(tr!("Rebuild a damaged ZIP file's index"));
+        let (closed, _) = dialog_with(ctx, "repair", tr!("Repair Archive"), head, &p, 540.0, |ui| {
             lead(
                 ui,
                 &p,
-                "Rebuilds the central directory from the local file headers. \
-                 Use it when a ZIP opens with errors or looks empty. The original is not changed.",
+                tr!("Rebuilds the central directory from the local file headers. \
+                 Use it when a ZIP opens with errors or looks empty. The original is not changed."),
             );
             ui.add_space(2.0);
-            field(ui, &p, "Damaged archive", None, |ui| {
-                browse = path_input(ui, &p, &mut d.src, "Select a .zip file");
+            field(ui, &p, tr!("Damaged archive"), None, |ui| {
+                browse = path_input(ui, &p, &mut d.src, tr!("Select a .zip file"));
             });
-            field(ui, &p, "Save the repaired copy as", Some("Leave empty to save it as <name>_repaired.zip next to the original."), |ui| {
+            field(ui, &p, tr!("Save the repaired copy as"), Some(tr!("Leave empty to save it as <name>_repaired.zip next to the original.")), |ui| {
                 text_input(ui, &p, &mut d.dest, f32::INFINITY, "");
             });
             if let Some(res) = &d.result {
                 let tone = if d.running {
                     Tone::Accent
-                } else if res.starts_with("Select") || res.to_lowercase().contains("fail") || res.to_lowercase().contains("error") {
+                } else if res.as_str() == tr!("Select a file (.zip) before you start the repair.") || res.starts_with("Select") || res.to_lowercase().contains("fail") || res.to_lowercase().contains("error") {
                     Tone::Warning
                 } else {
                     Tone::Success
@@ -616,13 +617,13 @@ impl App {
             dialog_footer(ui, &p, |ui| {
                 if d.running {
                     ui.add_enabled_ui(false, |ui| {
-                        primary_button(ui, &p, "Repairing…");
+                        primary_button(ui, &p, tr!("Repairing…"));
                     });
                     ui.spinner();
-                } else if primary_action(ui, &p, "Repair") {
+                } else if primary_action(ui, &p, tr!("Repair")) {
                     start = true;
                 }
-                if ghost_button(ui, &p, "Close").clicked() {
+                if ghost_button(ui, &p, tr!("Close")).clicked() {
                     keep = false;
                 }
             });
@@ -632,8 +633,8 @@ impl App {
         }
         if browse {
             if let Some(f) = rfd::FileDialog::new()
-                .set_title("Select the archive to repair")
-                .add_filter("ZIP archive", &["zip"])
+                .set_title(crate::i18n::t_plain(tk!("Select the archive to repair")))
+                .add_filter(crate::i18n::t_plain(tk!("ZIP archive")), &["zip"])
                 .pick_file()
             {
                 d.dest = crate::engine::repair::default_dest(&f)
@@ -646,7 +647,7 @@ impl App {
         if start {
             let src = PathBuf::from(&d.src);
             if !src.exists() {
-                d.result = Some("Select a file (.zip) before you start the repair.".into());
+                d.result = Some(tr!("Select a file (.zip) before you start the repair.").into());
                 self.dialogs.repair = Some(d);
                 return;
             }
@@ -656,9 +657,9 @@ impl App {
                 PathBuf::from(&d.dest)
             };
             d.running = true;
-            d.result = Some("Repairing…".into());
+            d.result = Some(tr!("Repairing…").into());
             let dest2 = dest.clone();
-            self.start_job(crate::app::JobKind::Repair, "Repairing", move |job| {
+            self.start_job(crate::app::JobKind::Repair, tr!("Repairing"), move |job| {
                 crate::engine::repair::repair_zip(&src, &dest2, &job)
             });
         }

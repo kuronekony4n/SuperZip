@@ -276,8 +276,12 @@ pub fn bold_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
 }
 
-/// Load fonts: the system icon font (always, for interface icons) and, when
-/// enabled, Segoe UI plus CJK fallbacks so the app blends in with Windows.
+/// Downward shift for Yu Gothic, as a fraction of the font size.
+const JA_Y_OFFSET: f32 = 0.25;
+
+/// Load fonts: the system icon font (always, for interface icons), Segoe UI
+/// when enabled, and fallbacks for other scripts, ordered for the current
+/// interface language. Call again after changing the language.
 pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
     let mut fonts = egui::FontDefinitions::default();
     let load = |path: &str| std::fs::read(path).ok().map(|b| std::sync::Arc::new(egui::FontData::from_owned(b)));
@@ -295,18 +299,44 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
         );
     }
 
+    // Segoe UI as the interface face when "use system font" is on. Either
+    // way it also backs up the default font for scripts that one lacks
+    // (Arabic, Hebrew, …), and CJK faces follow so translations and file
+    // names in those scripts are readable. The interface language's own CJK
+    // face goes first, so Japanese kanji don't draw with Chinese shapes.
+    let locale = crate::i18n::locale().to_ascii_lowercase();
+    let mut cjk: Vec<(&str, &str)> = vec![
+        ("cjk", "C:/Windows/Fonts/msyh.ttc"),
+        ("kr", "C:/Windows/Fonts/malgun.ttf"),
+    ];
+    if locale.starts_with("ja") {
+        cjk.insert(0, ("ja2", "C:/Windows/Fonts/meiryo.ttc"));
+        cjk.insert(1, ("ja", "C:/Windows/Fonts/YuGothM.ttc"));
+    } else if locale.starts_with("ko") {
+        cjk.swap(0, 1);
+    } else if locale.starts_with("zh-tw") || locale.starts_with("zh-hk") || locale.contains("hant") {
+        cjk.insert(0, ("zh-tw", "C:/Windows/Fonts/msjh.ttc"));
+    }
     let mut extra: Vec<&str> = Vec::new();
-    if settings.use_system_font {
-        for (name, path) in [
-            ("segoe", "C:/Windows/Fonts/segoeui.ttf"),
-            ("segoe-b", "C:/Windows/Fonts/segoeuib.ttf"),
-            // CJK fallback so file names in Japanese / Chinese / Korean are readable.
-            ("cjk", "C:/Windows/Fonts/msyh.ttc"),
+    for (name, path) in [("segoe", "C:/Windows/Fonts/segoeui.ttf"), ("segoe-b", "C:/Windows/Fonts/segoeuib.ttf")]
+        .into_iter()
+        .chain(cjk)
+        .chain([
             ("cjk2", "C:/Windows/Fonts/simsun.ttc"),
-            ("kr", "C:/Windows/Fonts/malgun.ttf"),
-        ] {
-            if let Some(data) = load(path) {
-                fonts.font_data.insert(name.to_owned(), data);
+            ("thai", "C:/Windows/Fonts/LeelawUI.ttf"),
+            ("indic", "C:/Windows/Fonts/Nirmala.ttf"),
+        ])
+    {
+        if let Some(mut data) = load(path) {
+            if name == "ja" {
+                // Yu Gothic's ascent is about 0.2 em shorter than Segoe UI's,
+                // so its glyphs would sit above Latin text on the same line.
+                if let Some(d) = std::sync::Arc::get_mut(&mut data) {
+                    d.tweak.y_offset_factor = JA_Y_OFFSET;
+                }
+            }
+            fonts.font_data.insert(name.to_owned(), data);
+            if name != "segoe-b" {
                 extra.push(name);
             }
         }
@@ -315,11 +345,11 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
     if !extra.is_empty() {
         if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
             let mut new_list = Vec::new();
-            if fonts.font_data.contains_key("segoe") {
+            if settings.use_system_font && fonts.font_data.contains_key("segoe") {
                 new_list.push("segoe".to_string());
             }
             new_list.extend(list.iter().cloned());
-            new_list.extend(extra.iter().filter(|n| **n != "segoe").map(|s| s.to_string()));
+            new_list.extend(extra.iter().filter(|n| !new_list.iter().any(|m| m == *n)).map(|s| s.to_string()).collect::<Vec<_>>());
             *list = new_list;
         }
         if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace) {
@@ -329,7 +359,7 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
     // Bold text (Markdown headings, **strong**): Segoe UI Bold when loaded,
     // otherwise the regular face. Always registered so lookups never fail.
     let mut bold: Vec<String> = Vec::new();
-    if fonts.font_data.contains_key("segoe-b") {
+    if settings.use_system_font && fonts.font_data.contains_key("segoe-b") {
         bold.push("segoe-b".to_owned());
     }
     if let Some(list) = fonts.families.get(&FontFamily::Proportional) {

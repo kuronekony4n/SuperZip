@@ -447,8 +447,8 @@ pub enum EncKind {
 impl EncKind {
     pub fn label(&self) -> &'static str {
         match self {
-            EncKind::None => "None",
-            EncKind::ZipCrypto => "ZipCrypto (compatible)",
+            EncKind::None => crate::tk!("None"),
+            EncKind::ZipCrypto => crate::tk!("ZipCrypto (compatible)"),
             EncKind::Aes128 => "AES-128",
             EncKind::Aes256 => "AES-256",
             EncKind::SevenZAes => "AES-256",

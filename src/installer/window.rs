@@ -10,6 +10,7 @@ use crate::installer;
 use crate::settings::Settings;
 use crate::theme::{self, Palette};
 use crate::ui;
+use crate::{tk, tr, trf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -58,8 +59,12 @@ pub fn run(mode: Mode, opts: Options, stub: Vec<u8>, payload: Option<Vec<u8>>, s
         Mode::Install => "SuperZip Setup",
         Mode::Uninstall => "Uninstall SuperZip",
     };
+    let shown_title = match mode {
+        Mode::Install => crate::i18n::t_plain(tk!("SuperZip Setup")),
+        Mode::Uninstall => crate::i18n::t_plain(tk!("Uninstall SuperZip")),
+    };
     let viewport = egui::ViewportBuilder::default()
-        .with_title(title)
+        .with_title(shown_title)
         .with_inner_size([560.0, 440.0])
         .with_resizable(false)
         .with_maximize_button(false)
@@ -105,7 +110,7 @@ impl SetupApp {
     }
 
     fn start(&mut self) {
-        let progress = Arc::new(Mutex::new((0.0f32, String::from("Starting"))));
+        let progress = Arc::new(Mutex::new((0.0f32, String::from(tr!("Starting")))));
         let result = Arc::new(Mutex::new(None));
         let (p2, r2) = (progress.clone(), result.clone());
         let mut opts = self.opts.clone();
@@ -126,14 +131,14 @@ impl SetupApp {
                         (Some(d), _) => Source::Dir(d.clone()),
                         (None, Some(p)) => Source::Payload(p.as_slice()),
                         (None, None) => {
-                            *r2.lock().unwrap() = Some(Err("This setup file is incomplete: it has no program files inside.".into()));
+                            *r2.lock().unwrap() = Some(Err(tr!("This setup file is incomplete: it has no program files inside.").into()));
                             return;
                         }
                     };
                     installer::install(&opts, &src, Some(stub.as_slice()), &mut report).map(Outcome::Installed)
                 }
                 Mode::Uninstall => {
-                    report(0.3, "Removing SuperZip");
+                    report(0.3, tr!("Removing SuperZip"));
                     installer::uninstall(&opts).map(Outcome::Removed)
                 }
             };
@@ -191,13 +196,13 @@ impl SetupApp {
         let p = self.palette.clone();
         match self.mode {
             Mode::Install => {
-                let sub = format!(
-                    "Version {} - {}",
-                    env!("CARGO_PKG_VERSION"),
-                    if self.updating { "updating your installation" } else { "fast all-in-one archive manager" }
-                );
+                let sub = if self.updating {
+                    trf!("Version {} - updating your installation", env!("CARGO_PKG_VERSION"))
+                } else {
+                    trf!("Version {} - fast all-in-one archive manager", env!("CARGO_PKG_VERSION"))
+                };
                 self.header(ui, &sub);
-                ui.label(RichText::new("Install folder").size(11.5).color(p.text_faint));
+                ui.label(RichText::new(tr!("Install folder")).size(11.5).color(p.text_faint));
                 ui.horizontal(|ui| {
                     let path = self.opts.install_dir.to_string_lossy().into_owned();
                     let w = ui.available_width() - 96.0;
@@ -210,8 +215,8 @@ impl SetupApp {
                             ui.set_width(w);
                             ui.label(RichText::new(ui::ellipsize(ui, &path, 12.5, w)).size(12.5).color(p.text));
                         });
-                    if ui::ghost_button(ui, &p, "Change...").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().set_title("Install SuperZip to").pick_folder() {
+                    if ui::ghost_button(ui, &p, tr!("Change...")).clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().set_title(crate::i18n::t_plain(tk!("Install SuperZip to"))).pick_folder() {
                             // Picking a parent folder installs into a SuperZip folder inside it.
                             self.opts.install_dir = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("SuperZip")) {
                                 dir
@@ -222,48 +227,48 @@ impl SetupApp {
                     }
                 });
                 ui.add_space(14.0);
-                ui::check(ui, &mut self.opts.associate, "Open archives (zip, 7z, rar, tar, ...) with SuperZip");
-                ui::check(ui, &mut self.opts.context_menu, "Add SuperZip to the Explorer right-click menu");
+                ui::check(ui, &mut self.opts.associate, tr!("Open archives (zip, 7z, rar, tar, ...) with SuperZip"));
+                ui::check(ui, &mut self.opts.context_menu, tr!("Add SuperZip to the Explorer right-click menu"));
                 let mut start = self.opts.start_menu.is_some();
-                if ui::check(ui, &mut start, "Start menu shortcut").changed() {
+                if ui::check(ui, &mut start, tr!("Start menu shortcut")).changed() {
                     self.opts.start_menu = if start { installer::start_menu_dir() } else { None };
                 }
-                ui::check(ui, &mut self.desktop, "Desktop shortcut");
-                ui::check(ui, &mut self.opts.add_to_path, "Add the sz command-line tool to PATH");
+                ui::check(ui, &mut self.desktop, tr!("Desktop shortcut"));
+                ui::check(ui, &mut self.opts.add_to_path, tr!("Add the sz command-line tool to PATH"));
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Installs for your account only; no administrator rights needed.")
+                    RichText::new(tr!("Installs for your account only; no administrator rights needed."))
                         .size(11.5)
                         .color(p.text_faint),
                 );
-                let label = if self.updating { "Update" } else { "Install" };
+                let label = if self.updating { tr!("Update") } else { tr!("Install") };
                 footer(ui, |ui| {
                     if ui::primary_button(ui, &p, label).clicked() {
                         self.start();
                     }
-                    if ui::ghost_button(ui, &p, "Cancel").clicked() {
+                    if ui::ghost_button(ui, &p, tr!("Cancel")).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
             }
             Mode::Uninstall => {
-                self.header(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label(RichText::new("Remove SuperZip from this PC?").size(16.0).strong().color(p.text));
+                self.header(ui, &trf!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label(RichText::new(tr!("Remove SuperZip from this PC?")).size(16.0).strong().color(p.text));
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new(
+                    RichText::new(tr!(
                         "This removes the program, its shortcuts, the right-click menu entries and the file types. \
-                         Archive types go back to the app that opened them before. Your archives and settings are not touched.",
-                    )
+                         Archive types go back to the app that opened them before. Your archives and settings are not touched."
+                    ))
                     .size(12.5)
                     .color(p.text_muted),
                 );
                 footer(ui, |ui| {
-                    let red = ui::danger_button(ui, &p, "Uninstall");
+                    let red = ui::danger_button(ui, &p, tr!("Uninstall"));
                     if red.clicked() {
                         self.start();
                     }
-                    if ui::ghost_button(ui, &p, "Cancel").clicked() {
+                    if ui::ghost_button(ui, &p, tr!("Cancel")).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
@@ -278,7 +283,7 @@ impl SetupApp {
             .as_ref()
             .and_then(|j| j.progress.lock().ok().map(|g| g.clone()))
             .unwrap_or((0.0, String::new()));
-        let title = if self.mode == Mode::Install { "Installing..." } else { "Uninstalling..." };
+        let title = if self.mode == Mode::Install { tr!("Installing...") } else { tr!("Uninstalling...") };
         self.header(ui, title);
         ui.add_space(30.0);
         let shown = ui::anim::value_t(ui.ctx(), egui::Id::new("setup_progress"), frac, ui::anim::SLOW);
@@ -290,19 +295,19 @@ impl SetupApp {
 
     fn done(&mut self, ui: &mut egui::Ui, report: &Report) {
         let p = self.palette.clone();
-        self.header(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")));
+        self.header(ui, &trf!("Version {}", env!("CARGO_PKG_VERSION")));
         let t = ui::anim::appear_t(ui.ctx(), egui::Id::new("done_in"), ui::anim::SLOW);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::hover());
             ui::paint_check_badge(ui.painter(), r.center(), 13.0, t, p.success, Color32::WHITE);
             ui.add_space(6.0);
-            let msg = if self.updating { "SuperZip has been updated." } else { "SuperZip is installed." };
+            let msg = if self.updating { tr!("SuperZip has been updated.") } else { tr!("SuperZip is installed.") };
             ui.label(RichText::new(msg).size(16.0).strong().color(p.text));
         });
         ui.add_space(10.0);
         if self.opts.context_menu {
             ui.label(
-                RichText::new("Right-click any archive for SuperZip > Extract here. On Windows 11 it is under \"Show more options\".")
+                RichText::new(tr!("Right-click any archive for SuperZip > Extract here. On Windows 11 it is under \"Show more options\"."))
                     .size(12.0)
                     .color(p.text_muted),
             );
@@ -313,22 +318,22 @@ impl SetupApp {
                 ui,
                 &p,
                 ui::Tone::Warning,
-                &format!(
+                &trf!(
                     "These types still open with the app you picked earlier: {}. Windows lets only you switch them.",
                     report.kept_by_user.join(" ")
                 ),
             );
             ui.add_space(6.0);
-            if ui::ghost_button(ui, &p, "Choose default apps...").clicked() {
+            if ui::ghost_button(ui, &p, tr!("Choose default apps...")).clicked() {
                 let _ = std::process::Command::new("explorer.exe")
                     .arg("ms-settings:defaultapps?registeredAppUser=SuperZip")
                     .spawn();
             }
             ui.add_space(6.0);
         }
-        ui::check(ui, &mut self.launch, "Launch SuperZip");
+        ui::check(ui, &mut self.launch, tr!("Launch SuperZip"));
         footer(ui, |ui| {
-            if ui::primary_button(ui, &p, "Finish").clicked() {
+            if ui::primary_button(ui, &p, tr!("Finish")).clicked() {
                 if self.launch {
                     let _ = std::process::Command::new(self.opts.install_dir.join("superzip.exe")).spawn();
                 }
@@ -351,23 +356,23 @@ impl eframe::App for SetupApp {
                     Page::Working => self.working(ui),
                     Page::Done(r) => self.done(ui, &r),
                     Page::Removed => {
-                        self.header(ui, "Uninstall complete");
-                        ui.label(RichText::new("SuperZip has been removed from this PC.").size(16.0).strong().color(p.text));
+                        self.header(ui, tr!("Uninstall complete"));
+                        ui.label(RichText::new(tr!("SuperZip has been removed from this PC.")).size(16.0).strong().color(p.text));
                         footer(ui, |ui| {
-                            if ui::primary_button(ui, &p, "Close").clicked() {
+                            if ui::primary_button(ui, &p, tr!("Close")).clicked() {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         });
                     }
                     Page::Failed(e) => {
-                        self.header(ui, "Something went wrong");
+                        self.header(ui, tr!("Something went wrong"));
                         ui::notice(ui, &p, ui::Tone::Danger, &e);
                         let mut back = false;
                         footer(ui, |ui| {
-                            if ui::primary_button(ui, &p, "Close").clicked() {
+                            if ui::primary_button(ui, &p, tr!("Close")).clicked() {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
-                            if ui::ghost_button(ui, &p, "Back").clicked() {
+                            if ui::ghost_button(ui, &p, tr!("Back")).clicked() {
                                 back = true;
                             }
                         });

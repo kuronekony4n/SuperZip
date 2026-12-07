@@ -17,6 +17,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use eframe::egui;
 
 use crate::engine::{self, ArchiveInfo};
+use crate::tr;
 
 /// Largest entry we will read for a thumbnail.
 const THUMB_MAX_BYTES: u64 = 40 * 1024 * 1024;
@@ -85,11 +86,11 @@ pub fn language(ext: &str) -> Option<&'static str> {
         "xml" => "XML",
         "yml" | "yaml" => "YAML",
         "toml" => "TOML",
-        "ini" | "cfg" | "conf" => "Config",
+        "ini" | "cfg" | "conf" => tr!("Config"),
         "md" => "Markdown",
         "sql" => "SQL",
         "csv" => "CSV",
-        "log" => "Log",
+        "log" => tr!("Log"),
         _ => return None,
     })
 }
@@ -305,9 +306,9 @@ fn load(req: &Req) -> Result<Payload, String> {
     let entry = req
         .archive
         .find(&req.name)
-        .ok_or_else(|| "The file is no longer in the archive".to_string())?;
+        .ok_or_else(|| tr!("The file is no longer in the archive").to_string())?;
     if entry.size > PREVIEW_MAX_BYTES {
-        return Err("This file is too large to preview".into());
+        return Err(tr!("This file is too large to preview").into());
     }
     let bytes = engine::read_entry(&req.archive, &req.name).map_err(|e| e.to_string())?;
     match req.kind {

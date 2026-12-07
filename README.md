@@ -48,9 +48,13 @@ and a scriptable command-line tool.
 * **Windows integration**: context menu ("Add to archive", "Extract here", …),
   file associations, Start menu shortcut, `sz` on `PATH`, and AMSI malware
   scanning before extraction.
+* **13 languages built in**: Arabic, Chinese (Simplified and Traditional),
+  French, German, Hebrew, Indonesian, Japanese, Korean, Persian, Portuguese,
+  Russian and Spanish. The language switches instantly, with no restart, and
+  the window mirrors for right-to-left languages. Add your own with a
+  `.lang` file. See [langs/README.md](langs/README.md).
 * **Everything else**: recent files, find, test, sortable and resizable
-  columns, 14 file-name code pages for legacy ZIPs, `.lang` translations, and a
-  portable mode.
+  columns, 14 file-name code pages for legacy ZIPs, and a portable mode.
 
 ## Requirements
 
@@ -69,7 +73,7 @@ can choose file associations, the context menu, a desktop shortcut and adding
 For a silent install:
 
 ```powershell
-.\SuperZip-Setup-1.0.0.exe --silent
+.\SuperZip-Setup-1.1.0.exe --silent
 ```
 
 Silent install options: `--dir <folder>`, `--desktop`, `--no-associate`,
@@ -95,8 +99,8 @@ Releases are built by GitHub Actions ([.github/workflows/release.yml](.github/wo
 Bump `version` in `Cargo.toml`, commit, then push a matching tag:
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 The workflow runs the tests, builds `SuperZip-Setup-<version>.exe` and a
@@ -186,12 +190,14 @@ Planned work and ideas. Contributions are welcome. Open an issue first for
 anything large, so we can agree on the approach.
 
 **Translations**
-- [ ] Ship bundled `.lang` files for common languages (Indonesian, Chinese,
+- [x] Ship bundled `.lang` files for common languages (Indonesian, Chinese,
       Japanese, Korean, Spanish, German, French, Portuguese, Russian, …)
-- [ ] Translation template: a generated `English.lang` listing every
+- [x] Translation template: a generated `English.lang` listing every
       interface string, so translators know what to translate
-- [ ] Apply a new language without restarting
-- [ ] Right-to-left layout for Arabic, Hebrew and Farsi
+- [x] Apply a new language without restarting
+- [x] Right-to-left layout for Arabic, Hebrew and Farsi
+- [ ] More languages (Italian, Turkish, Polish, Vietnamese, …), and review
+      of the bundled translations by native speakers
 
 **Formats**
 - [ ] Open ALZ and EGG archives
@@ -223,8 +229,10 @@ anything large, so we can agree on the approach.
 * Settings are stored in `%APPDATA%\SuperZip\settings.json`. Put a
   `superzip.ini` file next to `superzip.exe` to switch to portable mode, which
   keeps everything in the executable's folder.
-* Interface translations are `.lang` files in the `langs` folder inside the
-  configuration folder. See [langs/README.md](langs/README.md).
+* The interface language is set in **Settings → Language**. On first start,
+  SuperZip follows the Windows display language when it has a translation for
+  it. Extra or corrected translations are `.lang` files in the `langs` folder
+  inside the configuration folder. See [langs/README.md](langs/README.md).
 
 ## Security notes
 
@@ -249,10 +257,13 @@ src/
   preview.rs     preview loader (text, images, audio, hex)
   markdown.rs    Markdown parser for the preview pane
   settings.rs    persisted settings and portable mode
+  i18n/          translations: tr!/trf! lookup, .lang parsing, key
+                 extraction, right-to-left shaping and bidi
   theme.rs       palettes, typography, fonts
   platform.rs    Windows integration: system theme, title bar, Recycle Bin
   bin/           superzip (GUI), sz (CLI), superzip-sfx (SFX stub), superzip-setup
-tests/           headless UI, theme, setup and Markdown tests
+langs/           bundled translations and the generated English.lang template
+tests/           headless UI, theme, setup, translation and Markdown tests
 tools/           screenshot helper for docs/img
 ```
 

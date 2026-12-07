@@ -16,9 +16,9 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub fn label(&self) -> &'static str {
         match self {
-            ThemeMode::System => "Follow Windows",
-            ThemeMode::Light => "Light",
-            ThemeMode::Dark => "Dark",
+            ThemeMode::System => crate::tk!("Follow Windows"),
+            ThemeMode::Light => crate::tk!("Light"),
+            ThemeMode::Dark => crate::tk!("Dark"),
         }
     }
 }
@@ -49,14 +49,14 @@ impl Accent {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Accent::Blue => "Blue",
-            Accent::Indigo => "Indigo",
-            Accent::Violet => "Violet",
-            Accent::Emerald => "Emerald",
-            Accent::Amber => "Amber",
-            Accent::Rose => "Rose",
-            Accent::Cyan => "Cyan",
-            Accent::Graphite => "Graphite",
+            Accent::Blue => crate::tk!("Blue"),
+            Accent::Indigo => crate::tk!("Indigo"),
+            Accent::Violet => crate::tk!("Violet"),
+            Accent::Emerald => crate::tk!("Emerald"),
+            Accent::Amber => crate::tk!("Amber"),
+            Accent::Rose => crate::tk!("Rose"),
+            Accent::Cyan => crate::tk!("Cyan"),
+            Accent::Graphite => crate::tk!("Graphite"),
         }
     }
 
@@ -120,11 +120,11 @@ impl ListViewMode {
 
     pub fn label(&self) -> &'static str {
         match self {
-            ListViewMode::Details => "Details",
-            ListViewMode::SmallIcons => "Small icons",
-            ListViewMode::MediumIcons => "Medium icons",
-            ListViewMode::LargeIcons => "Large icons",
-            ListViewMode::ExtraLargeIcons => "Extra large icons",
+            ListViewMode::Details => crate::tk!("Details"),
+            ListViewMode::SmallIcons => crate::tk!("Small icons"),
+            ListViewMode::MediumIcons => crate::tk!("Medium icons"),
+            ListViewMode::LargeIcons => crate::tk!("Large icons"),
+            ListViewMode::ExtraLargeIcons => crate::tk!("Extra large icons"),
         }
     }
 
@@ -184,9 +184,9 @@ pub enum ToolbarSize {
 impl ToolbarSize {
     pub fn label(&self) -> &'static str {
         match self {
-            ToolbarSize::Large => "Large",
-            ToolbarSize::Small => "Small",
-            ToolbarSize::Hidden => "Hidden",
+            ToolbarSize::Large => crate::tk!("Large"),
+            ToolbarSize::Small => crate::tk!("Small"),
+            ToolbarSize::Hidden => crate::tk!("Hidden"),
         }
     }
 }
@@ -206,8 +206,8 @@ impl Density {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            Density::Comfortable => "Comfortable",
-            Density::Compact => "Compact",
+            Density::Comfortable => crate::tk!("Comfortable"),
+            Density::Compact => crate::tk!("Compact"),
         }
     }
 }
@@ -224,8 +224,8 @@ pub enum DoubleClick {
 impl DoubleClick {
     pub fn label(&self) -> &'static str {
         match self {
-            DoubleClick::Preview => "Preview it",
-            DoubleClick::Open => "Open with the default app",
+            DoubleClick::Preview => crate::tk!("Preview it"),
+            DoubleClick::Open => crate::tk!("Open with the default app"),
         }
     }
 }
@@ -245,9 +245,9 @@ impl Motion {
     pub const ALL: &'static [Motion] = &[Motion::Full, Motion::Reduced, Motion::Off];
     pub fn label(&self) -> &'static str {
         match self {
-            Motion::Full => "Full",
-            Motion::Reduced => "Reduced",
-            Motion::Off => "Off",
+            Motion::Full => crate::tk!("Full"),
+            Motion::Reduced => crate::tk!("Reduced"),
+            Motion::Off => crate::tk!("Off"),
         }
     }
 }
@@ -263,10 +263,10 @@ pub enum OverwritePolicy {
 impl OverwritePolicy {
     pub fn label(&self) -> &'static str {
         match self {
-            OverwritePolicy::Ask => "Ask",
-            OverwritePolicy::Overwrite => "Overwrite all",
-            OverwritePolicy::Skip => "Skip existing",
-            OverwritePolicy::Rename => "Rename automatically",
+            OverwritePolicy::Ask => crate::tk!("Ask"),
+            OverwritePolicy::Overwrite => crate::tk!("Overwrite all"),
+            OverwritePolicy::Skip => crate::tk!("Skip existing"),
+            OverwritePolicy::Rename => crate::tk!("Rename automatically"),
         }
     }
 }
@@ -513,7 +513,13 @@ impl Settings {
         let path = Self::config_path();
         let mut s = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<Settings>(&text).unwrap_or_default(),
-            Err(_) => Settings::default(),
+            Err(_) => {
+                // First run: follow the Windows display language when a
+                // translation for it is bundled.
+                let mut s = Settings::default();
+                s.language = crate::i18n::system_language();
+                s
+            }
         };
         s.sync_icon_size();
         s

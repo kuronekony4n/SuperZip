@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
+use crate::{tk, tr, trf};
+
 /// One file or folder inside an archive.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -78,11 +80,11 @@ impl Entry {
     /// "invoice.pdf" -> "PDF", "folder" -> "Folder"
     pub fn kind_label(&self) -> String {
         if self.is_dir {
-            return "Folder".to_string();
+            return tr!("Folder").to_string();
         }
         let e = self.ext();
         if e.is_empty() {
-            "File".to_string()
+            tr!("File").to_string()
         } else {
             e.to_uppercase()
         }
@@ -252,17 +254,18 @@ pub enum SortKey {
 }
 
 impl SortKey {
+    /// English label; translate it where it is shown (the menu helpers do).
     pub fn label(&self) -> &'static str {
         match self {
-            SortKey::Name => "Name",
-            SortKey::Kind => "Type",
-            SortKey::Size => "Original",
-            SortKey::Packed => "Compressed",
-            SortKey::Modified => "Modified",
-            SortKey::Method => "Compression Method",
-            SortKey::Encryption => "Encryption",
+            SortKey::Name => tk!("Name"),
+            SortKey::Kind => tk!("Type"),
+            SortKey::Size => tk!("Original"),
+            SortKey::Packed => tk!("Compressed"),
+            SortKey::Modified => tk!("Modified"),
+            SortKey::Method => tk!("Compression Method"),
+            SortKey::Encryption => tk!("Encryption"),
             SortKey::Crc => "CRC",
-            SortKey::Attributes => "Attributes",
+            SortKey::Attributes => tk!("Attributes"),
         }
     }
 }
@@ -317,13 +320,13 @@ fn trim_float(v: f64, digits: usize) -> String {
 }
 
 pub fn format_size_precise(bytes: u64) -> String {
-    format!("{} ({bytes} bytes)", format_size(bytes))
+    trf!("{} ({} bytes)", format_size(bytes), bytes)
 }
 
 pub fn format_datetime(dt: &Option<DateTime<Local>>) -> String {
     match dt {
         Some(d) => d.format("%Y-%m-%d %H:%M").to_string(),
-        None => "Unknown".to_string(),
+        None => tr!("Unknown").to_string(),
     }
 }
 

@@ -33,6 +33,12 @@ pub use error::{Result, SzError};
 /// Application identity.
 pub const APP_NAME: &str = "SuperZip";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_AUTHOR: &str = "kuronekony4n";
+pub const APP_AUTHOR_URL: &str = "https://github.com/kuronekony4n";
+/// Source code and issue tracker.
+pub const APP_REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
+/// Where to support the project.
+pub const APP_DONATE_URL: &str = "https://ko-fi.com/0willy";
 
 /// A short build description used by the About box.
 pub fn build_info() -> String {

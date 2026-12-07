@@ -4,6 +4,7 @@
 //! [`LIST`] it is what Help › Keyboard Shortcuts shows, so the labels in the
 //! UI and the keys that actually work come from one place.
 
+use crate::tk;
 use eframe::egui::{InputState, Key, Modifiers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,40 +46,40 @@ const fn sc(command: Command, mods: Modifiers, key: Key, keys: &'static str, wha
 /// Window-wide shortcuts. egui ignores extra Shift when matching, so the
 /// Ctrl+Shift combinations must come before their Ctrl-only siblings.
 pub const GLOBAL: &[Shortcut] = &[
-    sc(Command::NewWindow, CTRL_SHIFT, Key::N, "Ctrl+Shift+N", "New window"),
-    sc(Command::OpenArchive, CTRL, Key::O, "Ctrl+O", "Open an archive"),
-    sc(Command::NewArchive, CTRL, Key::N, "Ctrl+N", "New archive"),
-    sc(Command::Extract, CTRL, Key::E, "Ctrl+E", "Extract files"),
-    sc(Command::Test, CTRL, Key::T, "Ctrl+T", "Test the archive"),
-    sc(Command::Scan, CTRL, Key::I, "Ctrl+I", "Antimalware scan"),
-    sc(Command::Find, CTRL, Key::F, "Ctrl+F", "Find files"),
-    sc(Command::Refresh, CTRL, Key::R, "Ctrl+R", "Refresh"),
-    sc(Command::About, NONE, Key::F1, "F1", "About SuperZip"),
-    sc(Command::Rename, NONE, Key::F2, "F2", "Rename the selected file"),
-    sc(Command::CloseArchive, NONE, Key::F4, "F4", "Close the archive"),
-    sc(Command::Settings, NONE, Key::F5, "F5", "Settings"),
-    sc(Command::StartScreen, NONE, Key::F6, "F6", "Start screen"),
-    sc(Command::ToggleTree, NONE, Key::F7, "F7", "Show or hide the navigation pane"),
-    sc(Command::Delete, NONE, Key::Delete, "Del", "Delete the selected files"),
-    sc(Command::AddFiles, NONE, Key::Insert, "Ins", "Add files to the archive"),
+    sc(Command::NewWindow, CTRL_SHIFT, Key::N, "Ctrl+Shift+N", tk!("New window")),
+    sc(Command::OpenArchive, CTRL, Key::O, "Ctrl+O", tk!("Open an archive")),
+    sc(Command::NewArchive, CTRL, Key::N, "Ctrl+N", tk!("New archive")),
+    sc(Command::Extract, CTRL, Key::E, "Ctrl+E", tk!("Extract files")),
+    sc(Command::Test, CTRL, Key::T, "Ctrl+T", tk!("Test the archive")),
+    sc(Command::Scan, CTRL, Key::I, "Ctrl+I", tk!("Antimalware scan")),
+    sc(Command::Find, CTRL, Key::F, "Ctrl+F", tk!("Find files")),
+    sc(Command::Refresh, CTRL, Key::R, "Ctrl+R", tk!("Refresh")),
+    sc(Command::About, NONE, Key::F1, "F1", tk!("About SuperZip")),
+    sc(Command::Rename, NONE, Key::F2, "F2", tk!("Rename the selected file")),
+    sc(Command::CloseArchive, NONE, Key::F4, "F4", tk!("Close the archive")),
+    sc(Command::Settings, NONE, Key::F5, "F5", tk!("Settings")),
+    sc(Command::StartScreen, NONE, Key::F6, "F6", tk!("Start screen")),
+    sc(Command::ToggleTree, NONE, Key::F7, "F7", tk!("Show or hide the navigation pane")),
+    sc(Command::Delete, NONE, Key::Delete, "Del", tk!("Delete the selected files")),
+    sc(Command::AddFiles, NONE, Key::Insert, "Ins", tk!("Add files to the archive")),
 ];
 
 /// File-list keys (handled by the list itself), for the help dialog.
 pub const LIST: &[(&str, &str)] = &[
-    ("Enter", "Open the selected item"),
-    ("Ctrl+Enter", "Open with the default app"),
-    ("Space", "Show or hide the preview pane"),
-    ("Alt+P", "Show or hide the preview pane"),
-    ("Ctrl+A", "Select all"),
-    ("Arrows, Home, End, PgUp, PgDn", "Move; add Shift to select"),
-    ("Type a name", "Jump to the matching item"),
-    ("Backspace / Alt+Up", "Up one folder"),
-    ("Alt+Left / Alt+Right", "Back / forward (mouse side buttons too)"),
-    ("Ctrl+L / Alt+D", "Type a path"),
-    ("Ctrl+Shift+1 / 2 / 3 / 4", "Extra large / large / medium / small icons"),
-    ("Ctrl+Shift+6", "Details"),
-    ("Ctrl+mouse wheel", "Make icons bigger or smaller"),
-    ("Esc", "Close a dialog (or the window, if enabled in Settings)"),
+    ("Enter", tk!("Open the selected item")),
+    ("Ctrl+Enter", tk!("Open with the default app")),
+    ("Space", tk!("Show or hide the preview pane")),
+    ("Alt+P", tk!("Show or hide the preview pane")),
+    ("Ctrl+A", tk!("Select all")),
+    ("Arrows, Home, End, PgUp, PgDn", tk!("Move; add Shift to select")),
+    (tk!("Type a name"), tk!("Jump to the matching item")),
+    ("Backspace / Alt+Up", tk!("Up one folder")),
+    ("Alt+Left / Alt+Right", tk!("Back / forward (mouse side buttons too)")),
+    ("Ctrl+L / Alt+D", tk!("Type a path")),
+    ("Ctrl+Shift+1 / 2 / 3 / 4", tk!("Extra large / large / medium / small icons")),
+    ("Ctrl+Shift+6", tk!("Details")),
+    (tk!("Ctrl+mouse wheel"), tk!("Make icons bigger or smaller")),
+    ("Esc", tk!("Close a dialog (or the window, if enabled in Settings)")),
 ];
 
 /// The shortcut pressed this frame, if any (consumed from the input).

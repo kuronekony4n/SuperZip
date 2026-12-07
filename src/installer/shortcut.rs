@@ -4,6 +4,8 @@
 use std::ffi::c_void;
 use std::path::Path;
 
+use crate::trf;
+
 use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 
@@ -59,7 +61,7 @@ fn wide(p: &str) -> Vec<u16> {
 /// Write a shortcut at `lnk` that starts `target` (icon taken from it).
 pub fn create(lnk: &Path, target: &Path, description: &str) -> Result<(), String> {
     if let Some(dir) = lnk.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| trf!("cannot create {}: {}", dir.display(), e))?;
     }
     let target_s = target.to_string_lossy().into_owned();
     let workdir = target.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -69,11 +71,11 @@ pub fn create(lnk: &Path, target: &Path, description: &str) -> Result<(), String
         let mut link: *mut c_void = std::ptr::null_mut();
         let hr = CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link);
         if hr < 0 || link.is_null() {
-            return Err(format!("cannot create shortcut object (0x{hr:08x})"));
+            return Err(trf!("cannot create shortcut object ({})", format!("0x{hr:08x}")));
         }
         let vt = &**(link as *const *const IShellLinkWVtbl);
         let result = (|| {
-            let check = |hr: HRESULT, what: &str| if hr < 0 { Err(format!("shortcut {what} failed (0x{hr:08x})")) } else { Ok(()) };
+            let check = |hr: HRESULT, what: &str| if hr < 0 { Err(trf!("shortcut {} failed ({})", what, format!("0x{hr:08x}"))) } else { Ok(()) };
             check((vt.set_path)(link, wide(&target_s).as_ptr()), "SetPath")?;
             check((vt.set_working_directory)(link, wide(&workdir).as_ptr()), "SetWorkingDirectory")?;
             check((vt.set_arguments)(link, wide("").as_ptr()), "SetArguments")?;

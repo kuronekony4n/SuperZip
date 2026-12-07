@@ -17,6 +17,7 @@ use crate::settings::{
 };
 use crate::theme::{self, Palette};
 use crate::SzError;
+use crate::{tr, trf, tk};
 
 // ---------------------------------------------------------------------------
 // Dialog state
@@ -311,6 +312,8 @@ pub struct App {
     pub sfx_cfg: engine::SfxMeta,
     pub started: Instant,
     pub last_save: Instant,
+    /// The interface language last applied (see [`App::apply_language`]).
+    pub lang_applied: String,
     pub confirm: Option<Confirm>,
     pub open_after: Option<PathBuf>,
     pub show_tree: bool,
@@ -489,6 +492,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         crate::dragout::sweep(&settings.temp_path(), crate::dragout::KEEP_FOR);
+        crate::i18n::set_language(&settings.language);
+        let lang_applied = settings.language.clone();
         theme::install_fonts(&cc.egui_ctx, &settings);
         let dark = match settings.theme_mode {
             ThemeMode::Dark => true,
@@ -556,6 +561,7 @@ impl App {
             sfx_cfg: engine::SfxMeta::default(),
             started: Instant::now(),
             last_save: Instant::now(),
+            lang_applied,
             confirm: None,
             open_after: None,
             show_tree: true,
@@ -619,7 +625,7 @@ impl App {
         F: FnOnce(crate::engine::Job) -> Result<Stats, SzError> + Send + 'static,
     {
         if self.job.is_some() {
-            self.toast("Another operation is still running", true);
+            self.toast(tr!("Another operation is still running"), true);
             return;
         }
         self.job = Some(crate::jobs::spawn(title, f));
@@ -687,18 +693,18 @@ impl App {
         match outcome {
             Some(Ok(stats)) => {
                 let msg = match kind {
-                    JobKind::Extract => format!("Extraction completed. {}", stats.summary()),
-                    JobKind::Create => format!("Archiving completed. {}", stats.summary()),
+                    JobKind::Extract => trf!("Extraction completed. {}", stats.summary()),
+                    JobKind::Create => trf!("Archiving completed. {}", stats.summary()),
                     JobKind::Test => {
                         if stats.warnings.is_empty() {
-                            "No errors found during the test operation.".to_string()
+                            tr!("No errors found during the test operation.").to_string()
                         } else {
-                            format!("Test finished with {} warning(s)", stats.warnings.len())
+                            trf!("Test finished with {} warning(s)", stats.warnings.len())
                         }
                     }
-                    JobKind::Update => format!("Archive updated. {}", stats.summary()),
-                    JobKind::Recover => "Password recovery finished".to_string(),
-                    JobKind::Repair => format!("Repair completed. {}", stats.summary()),
+                    JobKind::Update => trf!("Archive updated. {}", stats.summary()),
+                    JobKind::Recover => tr!("Password recovery finished").to_string(),
+                    JobKind::Repair => trf!("Repair completed. {}", stats.summary()),
                     JobKind::None => stats.summary(),
                 };
                 self.toast(&msg, false);
@@ -721,16 +727,16 @@ impl App {
                 if kind == JobKind::Repair {
                     if let Some(d) = self.dialogs.repair.as_mut() {
                         d.running = false;
-                        d.result = Some("Repair completed successfully".into());
+                        d.result = Some(tr!("Repair completed successfully").into());
                     }
                     self.reload_after_change();
                 }
             }
             Some(Err(e)) => {
                 if e == "Cancelled" {
-                    self.toast("Cancelled", false);
+                    self.toast(tr!("Cancelled"), false);
                 } else {
-                    self.toast(&e, true);
+                    self.toast(&crate::error::ui_message(&e), true);
                     if e.contains("assword") {
                         // Ask for the password and let the user retry.
                         let path = self
@@ -738,7 +744,7 @@ impl App {
                             .as_ref()
                             .map(|a| a.path.clone())
                             .unwrap_or_default();
-                        self.ask_password(PasswordRequest::Open(path), "Enter Password", &e);
+                        self.ask_password(PasswordRequest::Open(path), tr!("Enter Password"), &crate::error::ui_message(&e));
                     }
                 }
                 if kind == JobKind::Recover {
@@ -800,7 +806,7 @@ impl App {
 
     pub fn open_archive(&mut self, path: PathBuf) {
         if self.busy() {
-            self.toast("Please wait for the current operation", true);
+            self.toast(tr!("Please wait for the current operation"), true);
             return;
         }
         let ctx = self.open_ctx(&path);
@@ -831,7 +837,7 @@ impl App {
             }
             Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 self.pending_open = None;
-                self.toast("Cannot open the archive", true);
+                self.toast(tr!("Cannot open the archive"), true);
                 return;
             }
         };
@@ -889,9 +895,9 @@ impl App {
                     );
                 }
                 if msg.to_lowercase().contains("password") {
-                    self.ask_password(PasswordRequest::Open(path), "Enter Password", &msg);
+                    self.ask_password(PasswordRequest::Open(path), tr!("Enter Password"), &crate::error::ui_message(&msg));
                 } else {
-                    self.toast(&msg, true);
+                    self.toast(&crate::error::ui_message(&msg), true);
                 }
             }
         }
@@ -942,7 +948,7 @@ impl App {
                             .unwrap_or(false)
                     });
                 }
-                Err(e) => self.toast(&e.to_string(), true),
+                Err(e) => self.toast(&e.ui_text(), true),
             }
         }
     }
@@ -1047,7 +1053,7 @@ impl App {
             .archive
             .as_ref()
             .map(|a| single_stem(&a.path))
-            .unwrap_or_else(|| "Archive".to_string());
+            .unwrap_or_else(|| tr!("Archive").to_string());
         let mut out = vec![("".to_string(), root)];
         if self.cwd.is_empty() {
             return out;
@@ -1232,9 +1238,9 @@ impl App {
         let dirs = sel.len() - files;
         let bytes: u64 = sel.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
         let mut s = match (files, dirs) {
-            (f, 0) => format!("{f} file(s)"),
-            (0, d) => format!("{d} folder(s)"),
-            (f, d) => format!("{f} file(s), {d} folder(s)"),
+            (f, 0) => trf!("{} file(s)", f),
+            (0, d) => trf!("{} folder(s)", d),
+            (f, d) => trf!("{} file(s), {} folder(s)", f, d),
         };
         if files > 0 {
             s.push_str(&format!(" — {}", format_size(bytes)));
@@ -1256,14 +1262,14 @@ impl App {
 
     /// Open-archive picker starting in `dir` (or the last folder used).
     pub fn open_archive_dialog_in(&mut self, dir: Option<PathBuf>) {
-        let mut dlg = rfd::FileDialog::new().set_title("Open Archive");
+        let mut dlg = rfd::FileDialog::new().set_title(crate::i18n::t_plain(tk!("Open Archive")));
         // Default filter shows every supported archive at once.
         let all: Vec<&str> = crate::format::KNOWN_EXTENSIONS.iter().map(|(e, _)| *e).collect();
-        dlg = dlg.add_filter("All archives", &all);
+        dlg = dlg.add_filter(crate::i18n::t_plain(tk!("All archives")), &all);
         for (ext, desc) in crate::format::KNOWN_EXTENSIONS {
-            dlg = dlg.add_filter(*desc, &[*ext]);
+            dlg = dlg.add_filter(crate::i18n::t_plain(desc), &[*ext]);
         }
-        dlg = dlg.add_filter("All files", &["*"]);
+        dlg = dlg.add_filter(crate::i18n::t_plain(tk!("All files")), &["*"]);
         if let Some(dir) = dir.or_else(|| self.last_dir()) {
             dlg = dlg.set_directory(dir);
         }
@@ -1359,7 +1365,7 @@ impl App {
             return;
         };
         let Some(desk) = desktop_dir() else {
-            self.toast("Cannot locate the Desktop folder", true);
+            self.toast(tr!("Cannot locate the Desktop folder"), true);
             return;
         };
         let plan = ExtractPlan {
@@ -1382,7 +1388,7 @@ impl App {
             plan.dest = plan.dest.join(single_stem(&info.path));
         }
         if plan.names.is_empty() && !plan.all {
-            self.toast("No file selected", true);
+            self.toast(tr!("No file selected"), true);
             return;
         }
         // Password check.
@@ -1393,13 +1399,13 @@ impl App {
                 .map(|p| p.is_empty())
                 .unwrap_or(true);
         if needs_password {
-            self.ask_password(PasswordRequest::Extract, "Enter Password", "The archive is encrypted");
+            self.ask_password(PasswordRequest::Extract, tr!("Enter Password"), tr!("The archive is encrypted"));
             return;
         }
         if self.settings.scan_before_extract {
             let verdict = crate::amsi::scan_file(&info.path);
             if verdict == crate::amsi::ScanVerdict::Detected {
-                self.toast("Malware has been detected in the archive. Extraction cancelled.", true);
+                self.toast(tr!("Malware has been detected in the archive. Extraction cancelled."), true);
                 return;
             }
         }
@@ -1419,7 +1425,7 @@ impl App {
         let delete_after = plan.delete_after;
         let dest = plan.dest.clone();
         let info2 = info.clone();
-        self.start_job(JobKind::Extract, "Extracting", move |job| {
+        self.start_job(JobKind::Extract, tr!("Extracting"), move |job| {
             engine::extract(&info2, &plan, &job)
         });
         if delete_after {
@@ -1433,7 +1439,7 @@ impl App {
     pub fn extract_selected_dialog(&mut self) {
         let sel: Vec<String> = self.selection.iter().cloned().collect();
         if sel.is_empty() {
-            self.toast("No file selected", true);
+            self.toast(tr!("No file selected"), true);
             return;
         }
         self.open_extract_dialog(true);
@@ -1490,7 +1496,7 @@ impl App {
     pub fn open_create_dialog(&mut self, inputs: Vec<PathBuf>) {
         let inputs = if inputs.is_empty() {
             // Ask for files.
-            let mut d = rfd::FileDialog::new().set_title("Add Files to Archive");
+            let mut d = rfd::FileDialog::new().set_title(crate::i18n::t_plain(tk!("Add Files to Archive")));
             if let Some(dir) = self.last_dir() {
                 d = d.set_directory(dir);
             }
@@ -1566,16 +1572,16 @@ impl App {
         let files: Vec<InputFile> = match engine::build_inputs(&inputs, &exclude) {
             Ok(f) => f,
             Err(e) => {
-                self.toast(&e.to_string(), true);
+                self.toast(&e.ui_text(), true);
                 return false;
             }
         };
         if files.is_empty() {
-            self.toast("There are no files to archive", true);
+            self.toast(tr!("There are no files to archive"), true);
             return false;
         }
         let p = plan.clone();
-        self.start_job(JobKind::Create, "Archiving", move |job| {
+        self.start_job(JobKind::Create, tr!("Archiving"), move |job| {
             engine::create(&p, &files, &job)
         });
         true
@@ -1585,7 +1591,7 @@ impl App {
         let Some(info) = self.archive.clone() else {
             return;
         };
-        self.start_job(JobKind::Test, "Testing archive", move |job| {
+        self.start_job(JobKind::Test, tr!("Testing archive"), move |job| {
             engine::test(&info, &job)
         });
     }
@@ -1600,7 +1606,7 @@ impl App {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "archive".into());
         if let Some(target) = rfd::FileDialog::new()
-            .set_title("Save As")
+            .set_title(crate::i18n::t_plain(tk!("Save As")))
             .set_file_name(name)
             .save_file()
         {
@@ -1609,10 +1615,10 @@ impl App {
             }
             match std::fs::copy(&info.path, &target) {
                 Ok(_) => {
-                    self.toast("The archive has been saved", false);
+                    self.toast(tr!("The archive has been saved"), false);
                     self.open_archive(target);
                 }
-                Err(e) => self.toast(&format!("Cannot save this file: {e}"), true),
+                Err(e) => self.toast(&trf!("Cannot save this file: {}", e), true),
             }
         }
     }
@@ -1623,13 +1629,13 @@ impl App {
             return;
         }
         if !self.can_modify() {
-            self.toast("This archive cannot be modified", true);
+            self.toast(tr!("This archive cannot be modified"), true);
             return;
         }
         if self.settings.confirm_delete {
             self.confirm = Some(Confirm {
-                title: "Delete".into(),
-                message: format!("Do you want to delete the selected {} item(s)?", sel.len()),
+                title: tr!("Delete").into(),
+                message: trf!("Do you want to delete the selected {} item(s)?", sel.len()),
                 action: ConfirmAction::DeleteEntries(sel),
             });
         } else {
@@ -1641,7 +1647,7 @@ impl App {
         let Some(info) = self.archive.clone() else {
             return;
         };
-        self.start_job(JobKind::Update, "Deleting", move |job| {
+        self.start_job(JobKind::Update, tr!("Deleting"), move |job| {
             engine::delete_entries(&info, &names, &job)
         });
     }
@@ -1655,11 +1661,11 @@ impl App {
 
     pub fn rename_selected(&mut self) {
         let Some(name) = self.single_selection() else {
-            self.toast("Select one file to rename", true);
+            self.toast(tr!("Select one file to rename"), true);
             return;
         };
         if !self.can_modify() {
-            self.toast("This archive cannot be modified", true);
+            self.toast(tr!("This archive cannot be modified"), true);
             return;
         }
         let base = name.rsplit('/').next().unwrap_or(&name).to_string();
@@ -1672,13 +1678,13 @@ impl App {
 
     pub fn perform_rename(&mut self, from: String, to: String) -> Option<String> {
         if to.trim().is_empty() {
-            return Some("The filename is incorrect".into());
+            return Some(tr!("The filename is incorrect").into());
         }
         if to.contains(['/', '\\', '<', '>', ':', '"', '|', '?', '*']) {
-            return Some("Cannot use the file name with ? : \\ / * < > | \"".into());
+            return Some(tr!("Cannot use the file name with ? : \\ / * < > | \"").into());
         }
         let Some(info) = self.archive.clone() else {
-            return Some("No archive is open".into());
+            return Some(tr!("No archive is open").into());
         };
         // Keep the parent folder when renaming inside a tree.
         let target = match from.rfind('/') {
@@ -1687,10 +1693,10 @@ impl App {
         };
         if let Some(existing) = info.find(&target) {
             if existing.name != from {
-                return Some("The same file name already exists".into());
+                return Some(tr!("The same file name already exists").into());
             }
         }
-        self.start_job(JobKind::Update, "Renaming", move |job| {
+        self.start_job(JobKind::Update, tr!("Renaming"), move |job| {
             engine::rename_entry(&info, &from, &target, &job)
         });
         None
@@ -1706,10 +1712,10 @@ impl App {
 
     pub fn add_files_pressed(&mut self) {
         if !self.can_modify() {
-            self.toast("This archive cannot be modified", true);
+            self.toast(tr!("This archive cannot be modified"), true);
             return;
         }
-        let mut d = rfd::FileDialog::new().set_title("Add Files to Archive");
+        let mut d = rfd::FileDialog::new().set_title(crate::i18n::t_plain(tk!("Add Files to Archive")));
         if let Some(info) = &self.archive {
             if let Some(p) = info.path.parent() {
                 d = d.set_directory(p);
@@ -1729,7 +1735,7 @@ impl App {
         plan.target = info.path.clone();
         let pwd = info.ctx.password.clone();
         plan.password = pwd;
-        self.start_job(JobKind::Update, "Adding files", move |job| {
+        self.start_job(JobKind::Update, tr!("Adding files"), move |job| {
             engine::add_files(&info, &files, &plan, &job)
         });
     }
@@ -1741,10 +1747,10 @@ impl App {
         let text = self.comment_text.clone();
         match engine::set_comment(&info, &text) {
             Ok(()) => {
-                self.toast("The comment has been saved", false);
+                self.toast(tr!("The comment has been saved"), false);
                 self.reload_after_change();
             }
-            Err(e) => self.toast(&e.to_string(), true),
+            Err(e) => self.toast(&e.ui_text(), true),
         }
     }
 
@@ -1783,7 +1789,7 @@ impl App {
                     }
                     Err(e) => {
                         if let Some(d) = self.dialogs.password.as_mut() {
-                            d.error = Some(e.to_string());
+                            d.error = Some(e.ui_text());
                         }
                     }
                 }
@@ -1800,7 +1806,7 @@ impl App {
                     plan.password = Some(dlg.value.clone());
                     plan.overwrite = OverwritePolicy::Overwrite;
                     let info2 = info.clone();
-                    self.start_job(JobKind::Extract, "Extracting", move |job| {
+                    self.start_job(JobKind::Extract, tr!("Extracting"), move |job| {
                         engine::extract(&info2, &plan, &job)
                     });
                 }
@@ -1826,7 +1832,7 @@ impl App {
                     }
                     None => {
                         if let Some(d) = self.dialogs.password.as_mut() {
-                            d.error = Some("Invalid master password".into());
+                            d.error = Some(tr!("Invalid master password").into());
                         }
                     }
                 }
@@ -1834,7 +1840,7 @@ impl App {
             PasswordRequest::MasterNew => {
                 if dlg.value != dlg.confirm {
                     if let Some(d) = self.dialogs.password.as_mut() {
-                        d.error = Some("Passwords do not match".into());
+                        d.error = Some(tr!("Passwords do not match").into());
                     }
                     return;
                 }
@@ -1865,6 +1871,9 @@ impl App {
     // -------------------------------------------------------------------
 
     pub fn apply_settings(&mut self, ctx: &egui::Context) {
+        if self.settings.language != self.lang_applied {
+            self.apply_language(ctx);
+        }
         self.sort = self.settings.sort_spec();
         self.dark = match self.settings.theme_mode {
             ThemeMode::System => match ctx.system_theme() {
@@ -1891,6 +1900,32 @@ impl App {
         crate::platform::apply_title_bar(self.palette.title_bar(self.dark));
         self.compute_rows();
         self.maybe_save();
+    }
+
+    /// Switch the interface to `settings.language` right away: the next
+    /// frame is drawn in the new language. Fonts are reloaded (CJK faces are
+    /// ordered by language) and an installed Explorer context menu is
+    /// relabelled.
+    pub fn apply_language(&mut self, ctx: &egui::Context) {
+        self.lang_applied = self.settings.language.clone();
+        if !crate::i18n::set_language(&self.settings.language) {
+            self.toast(&trf!("Language file not found: {}", self.settings.language), true);
+        }
+        theme::install_fonts(ctx, &self.settings);
+        // Only the installed copy owns the Explorer menu (not a portable
+        // copy, a dev build or a test).
+        #[cfg(windows)]
+        {
+            let installed = crate::installer::installed_dir("Software");
+            let here = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+            if let (Some(a), Some(b)) = (installed, here) {
+                if a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()) {
+                    crate::installer::relabel_context_menu("Software");
+                }
+            }
+        }
+        self.settings.save();
+        ctx.request_repaint();
     }
 
     pub fn maybe_save(&mut self) {
@@ -2067,13 +2102,13 @@ impl App {
                 match std::fs::write(&out, bytes) {
                     Ok(()) => Some(out),
                     Err(e) => {
-                        self.toast(&format!("Cannot write a temporary file: {e}"), true);
+                        self.toast(&trf!("Cannot write a temporary file: {}", e), true);
                         None
                     }
                 }
             }
             Err(e) => {
-                self.toast(&e.to_string(), true);
+                self.toast(&e.ui_text(), true);
                 None
             }
         }
@@ -2092,12 +2127,12 @@ impl App {
         if lower.starts_with("www.") || lower.contains(':') {
             let web = if lower.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
             if !crate::platform::open_url(&web) {
-                self.toast("This kind of link can't be opened", true);
+                self.toast(tr!("This kind of link can't be opened"), true);
             }
             return;
         }
         let Some(target) = resolve_relative(from, url) else {
-            self.toast("Link points outside the archive", true);
+            self.toast(tr!("Link points outside the archive"), true);
             return;
         };
         let Some(info) = self.archive.clone() else { return };
@@ -2110,7 +2145,7 @@ impl App {
             self.navigate(parent);
             self.focus_key(target);
         } else {
-            self.toast(&format!("Not found in this archive: {target}"), true);
+            self.toast(&trf!("Not found in this archive: {}", target), true);
         }
     }
 
@@ -2121,14 +2156,14 @@ impl App {
         );
         let Some(out) = self.extract_to_temp(name) else { return };
         if is_exe && self.settings.ask_before_open_executable {
-            self.toast("This is an executable file and was extracted, not run", false);
+            self.toast(tr!("This is an executable file and was extracted, not run"), false);
             let _ = std::process::Command::new("explorer")
                 .arg(format!("/select,{}", out.display()))
                 .spawn();
         } else if is_exe {
             let _ = std::process::Command::new(&out).spawn();
         } else if let Err(e) = open_in_explorer(&out) {
-            self.toast(&format!("Cannot open the file: {e}"), true);
+            self.toast(&trf!("Cannot open the file: {}", e), true);
         }
     }
 
@@ -2476,7 +2511,7 @@ impl App {
         let Some(info) = &self.archive else { return };
         let path = info.path.clone();
         let verdict = crate::amsi::scan_file(&path);
-        let msg = format!("{}: {}", verdict.label(), path.display());
+        let msg = format!("{}: {}", crate::i18n::t(verdict.label()), path.display());
         self.toast(&msg, verdict == crate::amsi::ScanVerdict::Detected);
     }
 
@@ -2694,7 +2729,7 @@ impl App {
 
 /// Format the archive summary line shown in the status bar.
 pub fn summary_line(info: &ArchiveInfo, tree: &Tree) -> String {
-    let mut s = format!(
+    let mut s = trf!(
         "{} file(s), {} folder(s) — {} in {} ({})",
         tree.file_count,
         tree.folder_count,
@@ -2703,10 +2738,12 @@ pub fn summary_line(info: &ArchiveInfo, tree: &Tree) -> String {
         crate::model::format_ratio(tree.total_packed, tree.total_size)
     );
     if tree.encrypted_count > 0 {
-        s.push_str(&format!(" — {} encrypted", tree.encrypted_count));
+        s.push_str(" — ");
+        s.push_str(&trf!("{} encrypted", tree.encrypted_count));
     }
     if tree.solid {
-        s.push_str(" — solid");
+        s.push_str(" — ");
+        s.push_str(tr!("solid"));
     }
     let _ = info;
     s

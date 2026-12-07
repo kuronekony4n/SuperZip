@@ -25,6 +25,8 @@ pub mod window;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::{tk, tr, trf};
+
 pub const APP: &str = "SuperZip";
 pub const BINARIES: &[&str] = &["superzip.exe", "sz.exe", "superzip-sfx.exe"];
 pub const UNINSTALLER: &str = "uninstall.exe";
@@ -175,8 +177,8 @@ fn read_binary(source: &Source, name: &str) -> Result<Vec<u8>, String> {
     match source {
         Source::Dir(dir) => std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}")),
         Source::Payload(bytes) => {
-            let mut z = zip::ZipArchive::new(std::io::Cursor::new(*bytes)).map_err(|e| format!("damaged setup file: {e}"))?;
-            let mut f = z.by_name(name).map_err(|e| format!("{name} missing from setup: {e}"))?;
+            let mut z = zip::ZipArchive::new(std::io::Cursor::new(*bytes)).map_err(|e| trf!("damaged setup file: {}", e))?;
+            let mut f = z.by_name(name).map_err(|e| trf!("{} missing from setup: {}", name, e))?;
             let mut out = Vec::with_capacity(f.size() as usize);
             f.read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
             Ok(out)
@@ -188,9 +190,9 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| {
         // 32 = sharing violation: the file is in use.
         if e.raw_os_error() == Some(32) || e.kind() == std::io::ErrorKind::PermissionDenied {
-            format!("{} is in use. Close SuperZip and try again.", path.display())
+            trf!("{} is in use. Close SuperZip and try again.", path.display())
         } else {
-            format!("cannot write {}: {e}", path.display())
+            trf!("cannot write {}: {}", path.display(), e)
         }
     })
 }
@@ -207,12 +209,12 @@ pub fn install(
     uninstaller: Option<&[u8]>,
     progress: &mut dyn FnMut(f32, &str),
 ) -> Result<Report, String> {
-    progress(0.02, "Copying program files");
-    std::fs::create_dir_all(&opts.install_dir).map_err(|e| format!("cannot create {}: {e}", opts.install_dir.display()))?;
+    progress(0.02, tr!("Copying program files"));
+    std::fs::create_dir_all(&opts.install_dir).map_err(|e| trf!("cannot create {}: {}", opts.install_dir.display(), e))?;
     for (i, name) in BINARIES.iter().enumerate() {
         let data = read_binary(source, name)?;
         write_file(&opts.install_dir.join(name), &data)?;
-        progress(0.05 + 0.45 * (i + 1) as f32 / BINARIES.len() as f32, "Copying program files");
+        progress(0.05 + 0.45 * (i + 1) as f32 / BINARIES.len() as f32, tr!("Copying program files"));
     }
     if let Some(stub) = uninstaller {
         write_file(&opts.install_dir.join(UNINSTALLER), stub)?;
@@ -223,35 +225,35 @@ pub fn install(
     remove_registration(opts);
 
     if opts.associate {
-        progress(0.6, "Registering file types");
+        progress(0.6, tr!("Registering file types"));
         register_types(opts)?;
     }
     if opts.context_menu {
-        progress(0.72, "Adding the Explorer context menu");
+        progress(0.72, tr!("Adding the Explorer context menu"));
         add_context_menu(opts)?;
     }
-    progress(0.82, "Creating shortcuts");
+    progress(0.82, tr!("Creating shortcuts"));
     let state = opts.state_key();
     reg::set_str(&state, "InstallDir", &opts.install_dir.to_string_lossy())?;
     for (dir, name) in [(&opts.start_menu, "StartMenuShortcut"), (&opts.desktop, "DesktopShortcut")] {
         if let Some(dir) = dir {
             let lnk = dir.join(format!("{APP}.lnk"));
-            shortcut::create(&lnk, &opts.exe(), "SuperZip archive manager")?;
+            shortcut::create(&lnk, &opts.exe(), crate::i18n::t_plain(tk!("SuperZip archive manager")))?;
             reg::set_str(&state, name, &lnk.to_string_lossy())?;
         }
     }
     if opts.add_to_path && opts.is_live() {
-        progress(0.88, "Adding sz to PATH");
+        progress(0.88, tr!("Adding sz to PATH"));
         if path_add(&opts.install_dir)? {
             reg::set_dword(&state, "AddedToPath", 1)?;
         }
     }
-    progress(0.94, "Registering with Windows");
+    progress(0.94, tr!("Registering with Windows"));
     add_uninstall_entry(opts)?;
     if opts.notify && opts.is_live() {
         notify_shell();
     }
-    progress(1.0, "Done");
+    progress(1.0, tr!("Done"));
 
     let mut report = Report::default();
     if opts.associate && opts.is_live() {
@@ -278,7 +280,7 @@ fn register_types(opts: &Options) -> Result<(), String> {
     let state = opts.state_key();
     for ext in OWNED_EXTS.iter().chain(EXTRA_EXTS) {
         let id = prog_id(ext);
-        let name = format!("{} archive", ext.trim_start_matches('.').to_uppercase());
+        let name = crate::i18n::tf_plain(tk!("{} archive"), &[&ext.trim_start_matches('.').to_uppercase()]);
         reg::set_str(&format!("{classes}\\{id}"), "", &name)?;
         reg::set_str(&format!("{classes}\\{id}"), "FriendlyTypeName", &name)?;
         reg::set_str(&format!("{classes}\\{id}\\DefaultIcon"), "", &icon)?;
@@ -300,7 +302,7 @@ fn register_types(opts: &Options) -> Result<(), String> {
     reg::set_str(&format!("{app}\\shell\\open\\command"), "", &open)?;
     let cap = opts.cap_key();
     reg::set_str(&cap, "ApplicationName", APP)?;
-    reg::set_str(&cap, "ApplicationDescription", "Fast all-in-one archive manager")?;
+    reg::set_str(&cap, "ApplicationDescription", crate::i18n::t_plain(tk!("Fast all-in-one archive manager")))?;
     reg::set_str(&cap, "ApplicationIcon", &icon)?;
     for ext in OWNED_EXTS.iter().chain(EXTRA_EXTS) {
         reg::set_str(&format!("{app}\\SupportedTypes"), ext, "")?;
@@ -310,17 +312,20 @@ fn register_types(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// Context-menu verbs on archives: (registry key, English label, switch).
+const ARCHIVE_VERBS: &[(&str, &str, &str)] = &[
+    ("1open", crate::tk!("Open with SuperZip"), ""),
+    ("2extracthere", crate::tk!("Extract here"), "--extract-here "),
+    ("3extractto", crate::tk!("Extract to folder"), "--extract-to-folder "),
+    ("4extract", crate::tk!("Extract files..."), "--extract "),
+    ("5test", crate::tk!("Test archive"), "--test "),
+];
+const ADD_VERB: &str = crate::tk!("Add to archive with SuperZip...");
+
 fn add_context_menu(opts: &Options) -> Result<(), String> {
     let classes = opts.classes();
     let exe = quote(&opts.exe());
     let icon = format!("{exe},0");
-    let verbs = [
-        ("1open", "Open with SuperZip", format!("{exe} \"%1\"")),
-        ("2extracthere", "Extract here", format!("{exe} --extract-here \"%1\"")),
-        ("3extractto", "Extract to folder", format!("{exe} --extract-to-folder \"%1\"")),
-        ("4extract", "Extract files...", format!("{exe} --extract \"%1\"")),
-        ("5test", "Test archive", format!("{exe} --test \"%1\"")),
-    ];
     for ext in OWNED_EXTS.iter().chain(EXTRA_EXTS) {
         // SystemFileAssociations applies whichever app owns the type, so the
         // submenu shows even for files Windows still opens itself.
@@ -329,18 +334,40 @@ fn add_context_menu(opts: &Options) -> Result<(), String> {
         reg::set_str(&menu, "MUIVerb", APP)?;
         reg::set_str(&menu, "Icon", &icon)?;
         reg::set_str(&menu, "SubCommands", "")?;
-        for (key, label, cmd) in &verbs {
-            reg::set_str(&format!("{menu}\\shell\\{key}"), "MUIVerb", label)?;
-            reg::set_str(&format!("{menu}\\shell\\{key}\\command"), "", cmd)?;
+        for (key, label, switch) in ARCHIVE_VERBS {
+            let cmd = format!("{exe} {switch}\"%1\"");
+            reg::set_str(&format!("{menu}\\shell\\{key}"), "MUIVerb", crate::i18n::t_plain(label))?;
+            reg::set_str(&format!("{menu}\\shell\\{key}\\command"), "", &cmd)?;
         }
     }
     for target in ["*", "Directory"] {
         let key = format!("{classes}\\{target}\\shell\\{APP}.Add");
-        reg::set_str(&key, "MUIVerb", "Add to archive with SuperZip...")?;
+        reg::set_str(&key, "MUIVerb", crate::i18n::t_plain(ADD_VERB))?;
         reg::set_str(&key, "Icon", &icon)?;
         reg::set_str(&format!("{key}\\command"), "", &format!("{exe} --add \"%1\""))?;
     }
     Ok(())
+}
+
+/// Rewrite the labels of an installed context menu in the current interface
+/// language. Does nothing when the context menu is not installed.
+pub fn relabel_context_menu(reg_root: &str) {
+    let classes = format!("{reg_root}\\Classes");
+    for target in ["*", "Directory"] {
+        let key = format!("{classes}\\{target}\\shell\\{APP}.Add");
+        if reg::key_exists(&key) {
+            let _ = reg::set_str(&key, "MUIVerb", crate::i18n::t_plain(ADD_VERB));
+        }
+    }
+    for ext in OWNED_EXTS.iter().chain(EXTRA_EXTS) {
+        let menu = format!("{classes}\\SystemFileAssociations\\{ext}\\shell\\{APP}");
+        for (key, label, _) in ARCHIVE_VERBS {
+            let verb = format!("{menu}\\shell\\{key}");
+            if reg::key_exists(&verb) {
+                let _ = reg::set_str(&verb, "MUIVerb", crate::i18n::t_plain(label));
+            }
+        }
+    }
 }
 
 fn add_uninstall_entry(opts: &Options) -> Result<(), String> {
@@ -381,7 +408,7 @@ pub fn uninstall(opts: &Options) -> Result<Vec<PathBuf>, String> {
     // Refuse while SuperZip itself is running from the install folder.
     let exe = dir.join("superzip.exe");
     if exe.exists() && std::fs::OpenOptions::new().write(true).open(&exe).is_err() {
-        return Err("SuperZip is running. Close it and try again.".into());
+        return Err(tr!("SuperZip is running. Close it and try again.").into());
     }
 
     remove_registration(opts);

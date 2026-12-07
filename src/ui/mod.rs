@@ -13,7 +13,114 @@ use eframe::egui::{
 };
 
 use crate::settings::Density;
+use crate::tr;
 use crate::theme::Palette;
+
+// ---------------------------------------------------------------------------
+// Writing direction
+// ---------------------------------------------------------------------------
+//
+// Right-to-left languages mirror the window. egui lays rows out from the
+// start of their parent's direction (`ui.horizontal` runs right to left in a
+// right-aligned column), so panels and dialogs wrap their contents in
+// [`dir_root`]; code that wants "the far end of the row" uses
+// [`end_to_start`] instead of `Layout::right_to_left`. Text arrives already
+// shaped and in visual order from `crate::i18n`.
+
+/// Whether the interface is mirrored for a right-to-left language.
+pub fn rtl() -> bool {
+    crate::i18n::is_rtl()
+}
+
+/// A row that starts at the reading start (left, or right when mirrored).
+pub fn start_to_end(align: egui::Align) -> egui::Layout {
+    if rtl() {
+        egui::Layout::right_to_left(align)
+    } else {
+        egui::Layout::left_to_right(align)
+    }
+}
+
+/// A row packed against the reading end (right, or left when mirrored).
+pub fn end_to_start(align: egui::Align) -> egui::Layout {
+    if rtl() {
+        egui::Layout::left_to_right(align)
+    } else {
+        egui::Layout::right_to_left(align)
+    }
+}
+
+/// A column whose items line up on the reading start.
+pub fn top_down_start() -> egui::Layout {
+    egui::Layout::top_down(if rtl() { egui::Align::Max } else { egui::Align::Min })
+}
+
+/// Run `add` in a column aligned to the reading start, so rows inside it run
+/// in the reading direction. A no-op for left-to-right languages.
+pub fn dir_root<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if rtl() {
+        ui.with_layout(top_down_start(), add).inner
+    } else {
+        add(ui)
+    }
+}
+
+/// x of a point `d` in from the reading start of `rect`.
+pub fn x_start(rect: Rect, d: f32) -> f32 {
+    if rtl() {
+        rect.max.x - d
+    } else {
+        rect.min.x + d
+    }
+}
+
+/// x of a point `d` in from the reading end of `rect`.
+pub fn x_end(rect: Rect, d: f32) -> f32 {
+    if rtl() {
+        rect.min.x + d
+    } else {
+        rect.max.x - d
+    }
+}
+
+/// Mirror a horizontal anchor (`LEFT_*` ↔ `RIGHT_*`) for right-to-left.
+pub fn mirror_align(a: Align2) -> Align2 {
+    if rtl() {
+        a.flip_x()
+    } else {
+        a
+    }
+}
+
+/// Mirror a rect horizontally inside `outer` for right-to-left.
+pub fn mirror_rect(r: Rect, outer: Rect) -> Rect {
+    if rtl() {
+        Rect::from_x_y_ranges(outer.max.x - (r.max.x - outer.min.x)..=outer.max.x - (r.min.x - outer.min.x), r.y_range())
+    } else {
+        r
+    }
+}
+
+/// A paragraph that wraps to the available width. Right-to-left text is
+/// already in visual order, which egui would wrap from the wrong end, so it
+/// is broken into lines here (see `crate::i18n::rtl::wrap`) and drawn
+/// right-aligned.
+pub fn para(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
+    if rtl() && crate::i18n::rtl::has_rtl(text) {
+        let max = ui.available_width().max(40.0);
+        let lines = crate::i18n::rtl::wrap(text, max, |s| text_width(ui, s, size));
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            ui.add(
+                egui::Label::new(RichText::new(lines).size(size).color(color))
+                    .halign(egui::Align::Max)
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            )
+        })
+        .inner
+    } else {
+        ui.label(RichText::new(text).size(size).color(color))
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Colours by file category
@@ -437,7 +544,7 @@ pub fn menu_button(
         v.open.weak_bg_fill = p.hover;
         v.open.bg_fill = p.hover;
         ui.menu_button(
-            RichText::new(label).size(13.0).color(p.text_muted),
+            RichText::new(crate::i18n::t(label)).size(13.0).color(p.text_muted),
             |ui| {
                 menu_enter(ui);
                 add(ui);
@@ -594,7 +701,10 @@ fn menu_row_impl(
         Some((t, s)) => (t, s),
         None => (label, ""),
     };
+    // The icon is picked from the English text, then the label is translated.
     let icon = icon.or_else(|| menu_icon_for(text));
+    let text = crate::i18n::t(text);
+    let rtl = crate::i18n::is_rtl();
     let v = ui.visuals().clone();
     let text_col = v.override_text_color.unwrap_or(v.widgets.inactive.fg_stroke.color);
     let muted = v.widgets.noninteractive.fg_stroke.color;
@@ -608,6 +718,14 @@ fn menu_row_impl(
     let width = menu_width(ui, needed);
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), sense);
+    // Right-to-left menus mirror: mark and icon on the right, shortcut and
+    // submenu arrow on the left. `x(d)` is `d` points in from the start edge.
+    let x = |d: f32| if rtl { rect.max.x - d } else { rect.min.x + d };
+    let (start_align, end_align) = if rtl {
+        (Align2::RIGHT_CENTER, Align2::LEFT_CENTER)
+    } else {
+        (Align2::LEFT_CENTER, Align2::RIGHT_CENTER)
+    };
     let hovered = enabled && resp.hovered();
     let t = anim::hover_t(ui.ctx(), resp.id.with("hov"), hovered);
     let pill = rect.shrink2(Vec2::new(0.0, 1.0));
@@ -616,7 +734,7 @@ fn menu_row_impl(
         // Accent tick on the left edge grows in with the hover.
         let h = (pill.height() - 14.0) * t;
         ui.painter().rect_filled(
-            Rect::from_center_size(Pos2::new(pill.min.x + 2.0, pill.center().y), Vec2::new(3.0, h.max(0.0))),
+            Rect::from_center_size(Pos2::new(x(2.0), pill.center().y), Vec2::new(3.0, h.max(0.0))),
             CornerRadius::same(2),
             anim::with_alpha(accent, t),
         );
@@ -624,7 +742,7 @@ fn menu_row_impl(
     let alpha = if enabled { 1.0 } else { 0.4 };
     let fg = anim::with_alpha(text_col, alpha);
     // Mark column.
-    let mark_c = Pos2::new(rect.min.x + 14.0, rect.center().y);
+    let mark_c = Pos2::new(x(14.0), rect.center().y);
     match mark {
         MenuMark::Check(on) | MenuMark::Radio(on) => {
             let mt = anim::hover_t_with(ui.ctx(), resp.id.with("mark"), on, anim::NORMAL);
@@ -650,19 +768,20 @@ fn menu_row_impl(
         let lift = anim::slide(1.0) * t;
         icons::paint(
             ui,
-            Rect::from_center_size(Pos2::new(rect.min.x + 36.0 + lift, rect.center().y), Vec2::splat(16.0)),
+            Rect::from_center_size(Pos2::new(x(36.0 + lift), rect.center().y), Vec2::splat(16.0)),
             icon,
             anim::with_alpha(anim::lerp_color(muted, accent, t), alpha),
             Color32::TRANSPARENT,
             1.4,
         );
     }
-    ui.painter().text(Pos2::new(rect.min.x + 56.0, rect.center().y), Align2::LEFT_CENTER, text, font, fg);
+    ui.painter().text(Pos2::new(x(56.0), rect.center().y), start_align, text, font, fg);
     if submenu {
+        let chevron = if rtl { icons::Icon::ChevronLeft } else { icons::Icon::ChevronRight };
         icons::paint(
             ui,
-            Rect::from_center_size(Pos2::new(rect.max.x - 14.0 + anim::slide(1.5) * t, rect.center().y), Vec2::splat(10.0)),
-            icons::Icon::ChevronRight,
+            Rect::from_center_size(Pos2::new(x(width - 14.0 + anim::slide(1.5) * t), rect.center().y), Vec2::splat(10.0)),
+            chevron,
             anim::with_alpha(muted, alpha),
             Color32::TRANSPARENT,
             1.3,
@@ -670,8 +789,8 @@ fn menu_row_impl(
     }
     if !shortcut.is_empty() {
         ui.painter().text(
-            Pos2::new(rect.max.x - 10.0 - arrow_w, rect.center().y),
-            Align2::RIGHT_CENTER,
+            Pos2::new(x(width - 10.0 - arrow_w), rect.center().y),
+            end_align,
             shortcut,
             FontId::proportional(12.0),
             anim::with_alpha(muted, alpha * 0.85),
@@ -841,7 +960,7 @@ pub fn section_label(ui: &mut Ui, p: &Palette, text: &str) {
 pub fn kv_line(ui: &mut Ui, p: &Palette, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(11.5).color(p.text_faint));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(crate::ui::end_to_start(egui::Align::Center), |ui| {
             ui.label(RichText::new(value).size(11.5).color(p.text));
         });
     });
@@ -1109,7 +1228,7 @@ pub fn dialog_with<R>(
                     })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        add(ui)
+                        dir_root(ui, add)
                     });
                 // Full height including the footer, whether pinned or not.
                 let h = r.response.rect.height() + if scroll { footer_h } else { 0.0 };
@@ -1160,31 +1279,35 @@ pub fn dialog_with<R>(
 fn dialog_header(ui: &mut Ui, p: &Palette, title: &str, head: &DialogHead, width: f32) -> bool {
     let height = if head.subtitle.is_some() { 66.0 } else { 54.0 };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+    // Laid out left to right, then mirrored for right-to-left languages.
+    let mx = |x: f32| if rtl() { rect.max.x - (x - rect.min.x) } else { x };
+    let start = mirror_align(Align2::LEFT_CENTER);
     let mut x = rect.min.x + DLG_PAD;
     let cy = rect.center().y + 2.0;
     if let Some(icon) = head.icon {
         let tint = tone_color(p, head.tone);
-        let tile = Rect::from_min_size(Pos2::new(x, cy - 17.0), Vec2::splat(34.0));
+        let tile = mirror_rect(Rect::from_min_size(Pos2::new(x, cy - 17.0), Vec2::splat(34.0)), rect);
         ui.painter().rect_filled(
             tile,
             CornerRadius::same(9),
             anim::with_alpha(tint, if p.dark { 0.16 } else { 0.10 }),
         );
         icons::paint(ui, tile.shrink(8.0), icon, tint, p.surface, 1.6);
-        x = tile.max.x + 12.0;
+        x = rect.min.x + DLG_PAD + 34.0 + 12.0;
     }
-    let close = Rect::from_center_size(
+    let close_ltr = Rect::from_center_size(
         Pos2::new(rect.max.x - 28.0, rect.min.y + 27.0),
         Vec2::splat(28.0),
     );
-    let text_w = if head.no_close { rect.max.x - DLG_PAD - x } else { close.min.x - 8.0 - x };
+    let text_w = if head.no_close { rect.max.x - DLG_PAD - x } else { close_ltr.min.x - 8.0 - x };
+    let close = mirror_rect(close_ltr, rect);
     let title_y = if head.subtitle.is_some() { cy - 9.0 } else { cy };
     let shown = ellipsize(ui, title, 15.0, text_w);
     // egui ships one weight; overdraw by half a pixel for a semibold title.
     for dx in [0.0, 0.45] {
         ui.painter().text(
-            Pos2::new(x + dx, title_y),
-            Align2::LEFT_CENTER,
+            Pos2::new(mx(x + dx), title_y),
+            start,
             &shown,
             FontId::proportional(15.0),
             p.text,
@@ -1192,8 +1315,8 @@ fn dialog_header(ui: &mut Ui, p: &Palette, title: &str, head: &DialogHead, width
     }
     if let Some(sub) = head.subtitle {
         ui.painter().text(
-            Pos2::new(x, cy + 11.0),
-            Align2::LEFT_CENTER,
+            Pos2::new(mx(x), cy + 11.0),
+            start,
             ellipsize(ui, sub, 12.0, text_w),
             FontId::proportional(12.0),
             p.text_muted,
@@ -1204,7 +1327,7 @@ fn dialog_header(ui: &mut Ui, p: &Palette, title: &str, head: &DialogHead, width
     }
     let resp = ui
         .interact(close, ui.id().with("dlg_close"), egui::Sense::click())
-        .on_hover_text("Close (Esc)");
+        .on_hover_text(tr!("Close (Esc)"));
     let t = hover_fill(ui, close, resp.id.with("hov"), resp.hovered(), 7, p.hover);
     icons::paint(
         ui,
@@ -1241,7 +1364,7 @@ pub fn dialog_footer_split(
             ui.set_min_height(FIELD_H);
             ui.spacing_mut().item_spacing.x = 8.0;
             left(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+            ui.with_layout(crate::ui::end_to_start(egui::Align::Center), right);
         });
     };
     if let Some((rect, height_id)) = pinned {
@@ -1250,7 +1373,7 @@ pub fn dialog_footer_split(
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(Vec2::new(DLG_PAD, 0.0)))
-                .layout(egui::Layout::top_down(egui::Align::Min)),
+                .layout(crate::ui::top_down_start()),
         );
         child.set_clip_rect(rect);
         let band = Rect::from_min_max(
@@ -1306,7 +1429,7 @@ pub fn primary_action(ui: &mut Ui, p: &Palette, text: &str) -> bool {
 
 /// Field label above a control.
 pub fn field_label(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(12.5).color(p.text_muted));
+    para(ui, text, 12.5, p.text_muted);
 }
 
 /// Labelled control: label, the control, then an optional hint below.
@@ -1331,12 +1454,12 @@ pub fn field<R>(
 
 /// Secondary explanation text.
 pub fn hint(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(11.5).color(p.text_faint));
+    para(ui, text, 11.5, p.text_faint);
 }
 
 /// Body copy at the top of a dialog.
 pub fn lead(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(13.0).color(p.text_muted));
+    para(ui, text, 13.0, p.text_muted);
 }
 
 /// Shared look for text inputs: sunken fill, visible border, accent ring on focus.
@@ -1420,7 +1543,7 @@ pub fn password_input(
         );
         let er = ui
             .interact(eye, resp.id.with("eye"), egui::Sense::click())
-            .on_hover_text(if *show { "Hide password" } else { "Show password" });
+            .on_hover_text(if *show { tr!("Hide password") } else { tr!("Show password") });
         let t = hover_fill(ui, eye, er.id.with("hov"), er.hovered(), 6, p.hover);
         paint_eye(ui, eye.shrink(6.0), !*show, anim::lerp_color(p.text_faint, p.text, t));
         if er.clicked() {
@@ -1486,10 +1609,10 @@ pub fn text_area(
 pub fn path_input(ui: &mut Ui, p: &Palette, value: &mut String, placeholder: &str) -> bool {
     let mut browse = false;
     ui.horizontal(|ui| {
-        let btn_w = (text_width(ui, "Browse…", 13.0) + 22.0).max(76.0);
+        let btn_w = (text_width(ui, tr!("Browse…"), 13.0) + 22.0).max(76.0);
         let w = ui.available_width() - btn_w - ui.spacing().item_spacing.x;
         text_input(ui, p, value, w, placeholder);
-        browse = ghost_button(ui, p, "Browse…").clicked();
+        browse = ghost_button(ui, p, tr!("Browse…")).clicked();
     });
     browse
 }
@@ -1498,13 +1621,17 @@ pub fn path_input(ui: &mut Ui, p: &Palette, value: &mut String, placeholder: &st
 pub fn two_columns(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     let gap = 16.0;
     let w = ((ui.available_width() - gap) / 2.0).floor();
+    // Fixed-width children are placed in reading order (the first column
+    // on the right when mirrored); `vertical` + `set_width` would shrink
+    // towards the left edge in a right-to-left row.
+    let h = ui.available_height();
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        ui.vertical(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(w, h), top_down_start(), |ui| {
             ui.set_width(w);
             left(ui);
         });
-        ui.vertical(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(w, h), top_down_start(), |ui| {
             ui.set_width(w);
             right(ui);
         });
@@ -1648,7 +1775,7 @@ pub fn choice(ui: &mut Ui, p: &Palette, selected: bool, title: &str, desc: Optio
         Stroke::new(1.0 + 0.5 * s, border),
         egui::StrokeKind::Inside,
     );
-    let dot = Pos2::new(rect.min.x + 20.0, rect.center().y);
+    let dot = Pos2::new(x_start(rect, 20.0), rect.center().y);
     painter.circle_stroke(
         dot,
         7.5,
@@ -1658,20 +1785,21 @@ pub fn choice(ui: &mut Ui, p: &Palette, selected: bool, title: &str, desc: Optio
         painter.circle_filled(dot, 4.0 * s, p.accent);
     }
     let fg = if enabled { p.text } else { p.text_faint };
-    let tx = rect.min.x + 38.0;
+    let tx = x_start(rect, 38.0);
+    let start = mirror_align(Align2::LEFT_CENTER);
     match desc {
         Some(d) => {
             painter.text(
                 Pos2::new(tx, rect.center().y - 9.0),
-                Align2::LEFT_CENTER,
+                start,
                 title,
                 FontId::proportional(13.0),
                 fg,
             );
             painter.text(
                 Pos2::new(tx, rect.center().y + 10.0),
-                Align2::LEFT_CENTER,
-                ellipsize(ui, d, 11.5, rect.max.x - tx - 10.0),
+                start,
+                ellipsize(ui, d, 11.5, rect.width() - 38.0 - 10.0),
                 FontId::proportional(11.5),
                 p.text_faint,
             );
@@ -1679,7 +1807,7 @@ pub fn choice(ui: &mut Ui, p: &Palette, selected: bool, title: &str, desc: Optio
         None => {
             painter.text(
                 Pos2::new(tx, rect.center().y),
-                Align2::LEFT_CENTER,
+                start,
                 title,
                 FontId::proportional(13.0),
                 fg,
@@ -1820,7 +1948,7 @@ pub fn pane_icon_button(ui: &mut Ui, p: &Palette, icon: icons::Icon, tip: &str, 
     icons::paint(ui, Rect::from_center_size(rect.center(), Vec2::splat(13.0)), glyph, fg, p.surface, 1.4);
     focus_ring(ui, &resp, rect);
     let clicked = resp
-        .on_hover_text(if showing { "Copied" } else { tip })
+        .on_hover_text(if showing { tr!("Copied") } else { tip })
         .clicked();
     if clicked && confirm {
         ui.ctx().data_mut(|d| d.insert_temp(done_id, now));
@@ -1844,7 +1972,11 @@ pub fn notice(ui: &mut Ui, p: &Palette, tone: Tone, text: &str) {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
                 icons::paint(ui, r, icons::Icon::Info, tint, p.surface, 1.4);
-                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.text)).wrap());
+                if rtl() {
+                    ui.vertical(|ui| para(ui, text, 12.5, p.text));
+                } else {
+                    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.text)).wrap());
+                }
             });
         });
 }
@@ -1975,6 +2107,19 @@ pub fn text_width_mono(ui: &Ui, size: f32) -> f32 {
 pub fn ellipsize(ui: &Ui, text: &str, size: f32, width: f32) -> String {
     if text_width(ui, text, size) <= width {
         return text.to_string();
+    }
+    // Right-to-left text is in visual order: its logical start is on the
+    // right, so keep the right end and put the ellipsis on the left.
+    if rtl() && crate::i18n::rtl::has_rtl(text) {
+        let mut kept: Vec<char> = Vec::new();
+        for ch in text.chars().rev() {
+            let candidate: String = std::iter::once('…').chain(std::iter::once(ch)).chain(kept.iter().rev().copied()).collect();
+            if text_width(ui, &candidate, size) > width {
+                break;
+            }
+            kept.push(ch);
+        }
+        return std::iter::once('…').chain(kept.into_iter().rev()).collect();
     }
     let mut out = String::new();
     for ch in text.chars() {

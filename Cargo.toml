@@ -1,11 +1,12 @@
 [package]
 name = "superzip"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.82"
 description = "SuperZip — a fast all-in-one archive manager"
 license = "GPL-3.0-or-later"
-authors = ["SuperZip contributors"]
+authors = ["kuronekony4n"]
+repository = "https://github.com/kuronekony4n/SuperZip"
 
 [[bin]]
 name = "superzip"
@@ -97,6 +98,9 @@ image = { version = "0.25", default-features = false, features = [
     "ico",
 ] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
+
+# ---- right-to-left interface text ----
+unicode-bidi = "0.3"
 
 [build-dependencies]
 # Encodes the large app-icon sizes embedded by build.rs.

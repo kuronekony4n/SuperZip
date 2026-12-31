@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SuperZip
+GenericName=Archive Manager
+Comment=Open, create and extract archives
+Exec=superzip %f
+Icon=superzip
+Terminal=false
+Categories=Utility;Archiving;Compression;
+Keywords=zip;7z;rar;tar;archive;extract;compress;
+StartupWMClass=superzip
+MimeType=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-rar;application/x-tar;application/x-compressed-tar;application/x-bzip-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-bzip;application/x-bzip2;application/x-xz;application/zstd;application/x-lzma;application/x-lzip;application/x-lz4;application/x-compress;application/x-lha;application/x-lzh-compressed;application/x-arj;application/vnd.ms-cab-compressed;application/x-cd-image;application/x-msi;application/x-ole-storage;application/vnd.debian.binary-package;application/x-rpm;application/x-cpio;application/x-archive;application/x-alz;application/x-egg;application/x-zpaq;

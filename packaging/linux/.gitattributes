@@ -1,0 +1,2 @@
+# Shell scripts and package files must keep LF on Windows checkouts.
+* text eol=lf

@@ -110,7 +110,29 @@ git push origin v1.2.0
 
 The workflow runs the tests, builds `SuperZip-Setup-<version>.exe` and a
 portable zip, and publishes them with SHA-256 checksums as a GitHub Release.
+A second job builds the DEB and AppImage on Ubuntu 22.04 and adds them to the
+same release.
 The release fails if the tag doesn't match the version in `Cargo.toml`.
+
+## Linux
+
+The window and the command line tool also build and run on Linux, packaged as
+DEB, RPM or AppImage. The command is `superzip-cli` there, because `sz` already
+belongs to `lrzsz`.
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libgtk-3-dev libxkbcommon-dev
+packaging/linux/build.sh                 # deb and AppImage, in dist/
+packaging/linux/build.sh rpm             # needs rpmbuild; not tested yet
+```
+
+A package needs a glibc at least as new as the one on the machine that built
+it, so build releases on the oldest distribution you want to support. The
+AppImage also runs the command line tool: `SuperZip-*.AppImage --cli l file.7z`.
+
+Not available on Linux: self-extracting `.exe` creation, the file manager
+context menu, dragging files out of the window, system file icons, the
+antimalware scan, and following the system light/dark theme.
 
 ## Keyboard shortcuts
 

@@ -66,3 +66,45 @@ jobs:
           $version = '${{ steps.version.outputs.version }}'
           gh release create '${{ github.ref_name }}' (Get-ChildItem dist -File).FullName `
               --title "SuperZip $version" --generate-notes --verify-tag
+
+  linux:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libxkbcommon-dev
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package (DEB and AppImage)
+        run: packaging/linux/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: superzip-linux
+          path: dist/*
+          if-no-files-found: error
+
+  publish-linux:
+    # The Windows job creates the release (and checks the tag).
+    needs: [release, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: superzip-linux
+          path: dist
+
+      - name: Add the packages to the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -- * > ../SHA256SUMS-linux.txt
+          gh release upload '${{ github.ref_name }}' * ../SHA256SUMS-linux.txt

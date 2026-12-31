@@ -780,6 +780,9 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 
 /// Create an archive from a resolved input list.
 pub fn create(plan: &CreatePlan, inputs: &[InputFile], job: &Job) -> Result<Stats> {
+    if plan.sfx && !cfg!(windows) {
+        return Err(SzError::Unsupported("self-extracting archives can only be created on Windows".into()));
+    }
     let started = Instant::now();
     let files = inputs.iter().filter(|i| !i.is_dir).count();
     let bytes: u64 = inputs.iter().map(|i| i.size).sum();
@@ -1130,6 +1133,10 @@ pub(crate) fn save_file<R: Read>(
 /// The internet zone Windows recorded for a downloaded file: 3 (Internet)
 /// or 4 (Restricted). Trusted and local zones need no mark.
 pub fn zone_of(path: &Path) -> Option<u8> {
+    // Elsewhere ":Zone.Identifier" would name an ordinary neighbouring file.
+    if !cfg!(windows) {
+        return None;
+    }
     let mut ads = path.as_os_str().to_os_string();
     ads.push(":Zone.Identifier");
     let mut text = String::new();
@@ -1145,6 +1152,9 @@ pub fn zone_of(path: &Path) -> Option<u8> {
 
 /// Best effort: FAT and network drives have no alternate streams.
 pub fn set_zone(path: &Path, zone: u8) {
+    if !cfg!(windows) {
+        return;
+    }
     let mut ads = path.as_os_str().to_os_string();
     ads.push(":Zone.Identifier");
     let _ = std::fs::write(ads, format!("[ZoneTransfer]\r\nZoneId={zone}\r\n"));
@@ -1446,8 +1456,13 @@ pub fn free_space(path: &Path) -> Option<u64> {
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
-        None
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a NUL-terminated path and a correctly sized out struct.
+        unsafe {
+            let mut s: libc::statvfs = std::mem::zeroed();
+            (libc::statvfs(c.as_ptr(), &mut s) == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+        }
     }
 }
 

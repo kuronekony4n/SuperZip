@@ -26,6 +26,8 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("SuperZip")
+        // Lets the desktop match the window to superzip.desktop.
+        .with_app_id("superzip")
         .with_inner_size([
             settings.window_size[0].max(900.0),
             settings.window_size[1].max(600.0),

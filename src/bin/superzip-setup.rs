@@ -15,11 +15,22 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use superzip::installer::window::{self, Mode};
+#[cfg(windows)]
 use superzip::installer::{self, Options, Source};
 
+/// Other systems install through their packages (see packaging/linux).
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("superzip-setup is only for Windows");
+    std::process::exit(1);
+}
+
+#[cfg(windows)]
 fn main() {
     // Setup runs before SuperZip has settings: speak the Windows display
     // language when a translation for it is bundled.
@@ -109,6 +120,7 @@ fn main() {
     window::run(Mode::Install, opts, stub, payload, source);
 }
 
+#[cfg(windows)]
 fn fail(msg: &str) -> ! {
     eprintln!("error: {msg}");
     std::process::exit(1);
@@ -116,6 +128,7 @@ fn fail(msg: &str) -> ! {
 
 /// Print to the console we were started from (the exe has no console of
 /// its own in release builds).
+#[cfg(windows)]
 fn attach_console() {
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     unsafe {

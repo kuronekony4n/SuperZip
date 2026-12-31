@@ -242,6 +242,7 @@ fn discard(progress: Arc<Progress>, dest: PathBuf) {
     });
 }
 
+#[cfg(windows)]
 /// Extraction result once the worker has finished: `Ok` or the error text.
 fn extraction_result(progress: &Progress) -> Option<Result<(), String>> {
     if !progress.finished.load(Ordering::SeqCst) {

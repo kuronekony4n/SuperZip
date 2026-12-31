@@ -1,0 +1,12 @@
+#!/bin/sh
+# Starts the window; `--cli <command> ...`, or a link to the AppImage named
+# superzip-cli, runs the command line tool instead.
+here="$(dirname "$(readlink -f "$0")")"
+case "$(basename "${ARGV0:-superzip}")" in
+    superzip-cli*) exec "$here/usr/bin/superzip-cli" "$@" ;;
+esac
+if [ "${1:-}" = "--cli" ]; then
+    shift
+    exec "$here/usr/bin/superzip-cli" "$@"
+fi
+exec "$here/usr/bin/superzip" "$@"

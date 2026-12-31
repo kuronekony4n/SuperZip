@@ -39,7 +39,10 @@ fn title_bar_and_scroll_bars_follow_the_theme() {
     let dir = std::env::temp_dir().join(format!("sz-theme-test-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("SuperZip")).unwrap();
     std::fs::write(dir.join("SuperZip/settings.json"), r#"{"theme_mode":"Dark","show_start_screen":false}"#).unwrap();
-    unsafe { std::env::set_var("APPDATA", &dir) };
+    unsafe {
+        std::env::set_var("APPDATA", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+    }
     let mut h = Harness::builder()
         .with_size(Vec2::new(1000.0, 700.0))
         .with_step_dt(1.0 / 60.0)

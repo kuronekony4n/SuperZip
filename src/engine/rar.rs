@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 use unrar_sys as native;
 
+/// UnRAR's character type: UTF-16 on Windows, UTF-32 elsewhere.
+type WChar = native::WCHAR;
+
 use super::members::{copy_target, Copies};
 use super::{save_dir, settle, ArchiveInfo, ExtractPlan, Job, ReadCtx, Result, SaveFile, Stats};
 use crate::model::Entry;
@@ -38,7 +41,7 @@ const LINK_CHARS: usize = 4096;
 #[repr(C, packed)]
 struct OpenData {
     arc_name: *const u8,
-    arc_name_w: *const u16,
+    arc_name_w: *const WChar,
     open_mode: u32,
     open_result: u32,
     cmt_buf: *mut u8,
@@ -49,16 +52,16 @@ struct OpenData {
     callback: Option<native::Callback>,
     user_data: native::LPARAM,
     op_flags: u32,
-    cmt_buf_w: *mut u16,
+    cmt_buf_w: *mut WChar,
     reserved: [u32; 25],
 }
 
 #[repr(C, packed)]
 struct HeaderData {
     arc_name: [u8; 1024],
-    arc_name_w: [u16; 1024],
+    arc_name_w: [WChar; 1024],
     file_name: [u8; 1024],
-    file_name_w: [u16; 1024],
+    file_name_w: [WChar; 1024],
     flags: u32,
     pack_size: u32,
     pack_size_high: u32,
@@ -78,7 +81,7 @@ struct HeaderData {
     hash_type: u32,
     hash: [u8; 32],
     redir_type: u32,
-    redir_name: *mut u16,
+    redir_name: *mut WChar,
     redir_name_size: u32,
     dir_target: u32,
     mtime_low: u32,
@@ -87,16 +90,37 @@ struct HeaderData {
     ctime_high: u32,
     atime_low: u32,
     atime_high: u32,
-    arc_name_ex: *mut u16,
+    arc_name_ex: *mut WChar,
     arc_name_ex_size: u32,
-    file_name_ex: *mut u16,
+    file_name_ex: *mut WChar,
     file_name_ex_size: u32,
     reserved: [u32; 982],
 }
 
-fn wide(units: &[u16]) -> String {
+fn wide(units: &[WChar]) -> String {
     let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-    String::from_utf16_lossy(&units[..end])
+    #[cfg(windows)]
+    {
+        String::from_utf16_lossy(&units[..end])
+    }
+    #[cfg(not(windows))]
+    {
+        units[..end]
+            .iter()
+            .map(|&c| char::from_u32(c as u32).unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    }
+}
+
+fn to_wide(text: &str) -> Vec<WChar> {
+    #[cfg(windows)]
+    {
+        text.encode_utf16().collect()
+    }
+    #[cfg(not(windows))]
+    {
+        text.chars().map(|c| c as WChar).collect()
+    }
 }
 
 /// Where the unpacked data of the current file goes.
@@ -110,7 +134,7 @@ enum Sink {
 
 /// Shared with the C callback for as long as the archive is open.
 struct State {
-    password: Option<Vec<u16>>,
+    password: Option<Vec<WChar>>,
     password_asked: bool,
     missing_volume: Option<String>,
     /// Dictionary size a file needs, in bytes, when there isn't enough RAM.
@@ -174,10 +198,10 @@ extern "C" fn callback(
             match &state.password {
                 Some(p) if p2 > 1 => {
                     let n = p.len().min(p2 as usize - 1);
-                    // SAFETY: p1 is a buffer of p2 UTF-16 units.
+                    // SAFETY: p1 is a buffer of p2 wide characters.
                     unsafe {
-                        std::ptr::copy_nonoverlapping(p.as_ptr(), p1 as *mut u16, n);
-                        *(p1 as *mut u16).add(n) = 0;
+                        std::ptr::copy_nonoverlapping(p.as_ptr(), p1 as *mut WChar, n);
+                        *(p1 as *mut WChar).add(n) = 0;
                     }
                     1
                 }
@@ -188,12 +212,12 @@ extern "C" fn callback(
         native::UCM_CHANGEVOLUMEW if p2 == 0 => {
             // The next volume was not found. SAFETY: NUL-terminated name.
             let name = unsafe {
-                let p = p1 as *const u16;
+                let p = p1 as *const WChar;
                 let mut n = 0;
                 while n < 4096 && *p.add(n) != 0 {
                     n += 1;
                 }
-                String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+                wide(std::slice::from_raw_parts(p, n))
             };
             state.missing_volume = Some(name);
             -1
@@ -211,6 +235,16 @@ extern "C" fn callback(
     }
 }
 
+#[cfg(not(windows))]
+fn available_ram() -> u64 {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    info.lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))
+        .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+        .map_or(0, |kib| kib * 1024)
+}
+
+#[cfg(windows)]
 fn available_ram() -> u64 {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: plain struct of integers, length set as the call requires.
@@ -264,7 +298,7 @@ struct Rar {
     handle: *const native::Handle,
     state: *mut State,
     raw: Box<HeaderData>,
-    link_buf: Vec<u16>,
+    link_buf: Vec<WChar>,
     solid: bool,
     volume: bool,
     comment: Option<String>,
@@ -284,16 +318,22 @@ impl Drop for Rar {
 
 impl Rar {
     fn open(path: &Path, mode: u32, password: Option<&str>, job: Option<&Job>) -> Result<Self> {
-        use std::os::windows::ffi::OsStrExt;
         // Tell "no such file / no access" apart from RAR level problems.
         super::open_read(path)?;
-        let name: Vec<u16> = super::long_path(path)
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
+        #[cfg(windows)]
+        let name: Vec<u16> = {
+            use std::os::windows::ffi::OsStrExt;
+            super::long_path(path).as_os_str().encode_wide().chain(Some(0)).collect()
+        };
+        // Elsewhere the path goes in as raw bytes: the wide form would depend
+        // on the C locale, and a file name need not be valid UTF-8.
+        #[cfg(not(windows))]
+        let name: Vec<u8> = {
+            use std::os::unix::ffi::OsStrExt;
+            path.as_os_str().as_bytes().iter().copied().chain(Some(0)).collect()
+        };
         let state = Box::into_raw(Box::new(State {
-            password: password.filter(|p| !p.is_empty()).map(|p| p.encode_utf16().collect()),
+            password: password.filter(|p| !p.is_empty()).map(to_wide),
             password_asked: false,
             missing_volume: None,
             dict_too_big: None,
@@ -301,10 +341,17 @@ impl Rar {
             job: job.cloned(),
             stop: None,
         }));
-        let mut comment = vec![0u16; COMMENT_CHARS];
+        let mut comment: Vec<WChar> = vec![0; COMMENT_CHARS];
         // SAFETY: all-zero is a valid value for these plain C structs.
         let mut data: OpenData = unsafe { std::mem::zeroed() };
-        data.arc_name_w = name.as_ptr();
+        #[cfg(windows)]
+        {
+            data.arc_name_w = name.as_ptr();
+        }
+        #[cfg(not(windows))]
+        {
+            data.arc_name = name.as_ptr();
+        }
         data.open_mode = mode;
         data.callback = Some(callback);
         data.user_data = state as native::LPARAM;
@@ -323,7 +370,7 @@ impl Rar {
             state,
             // SAFETY: as above.
             raw: Box::new(unsafe { std::mem::zeroed() }),
-            link_buf: vec![0u16; LINK_CHARS],
+            link_buf: vec![0; LINK_CHARS],
             solid: flags & native::ROADF_SOLID != 0,
             volume: flags & native::ROADF_VOLUME != 0,
             comment: has_comment
@@ -842,9 +889,9 @@ pub fn old_volume_rank(ext: &str) -> Option<u32> {
 }
 
 const _: () = {
-    // Sizes of the packed C structs on 64-bit Windows, from dll.hpp.
+    // Sizes of the packed C structs on 64-bit targets, from dll.hpp.
     assert!(std::mem::size_of::<*const c_void>() != 8 || std::mem::size_of::<OpenData>() == 176);
-    assert!(std::mem::size_of::<*const c_void>() != 8 || std::mem::size_of::<HeaderData>() == 10244);
+    assert!(std::mem::size_of::<*const c_void>() != 8 || std::mem::size_of::<HeaderData>() == 6148 + 2048 * std::mem::size_of::<WChar>());
 };
 
 #[cfg(test)]

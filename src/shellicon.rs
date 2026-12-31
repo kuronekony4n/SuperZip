@@ -9,7 +9,9 @@
 
 use std::collections::HashMap;
 
-use crossbeam_channel::{unbounded, Receiver, Sender};
+#[cfg(windows)]
+use crossbeam_channel::unbounded;
+use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 
 /// What to show an icon for.

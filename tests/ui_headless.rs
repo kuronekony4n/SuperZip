@@ -39,7 +39,10 @@ fn sample_zip(dir: &Path) -> PathBuf {
 fn harness(dir: &Path, settings_json: &str) -> Harness<'static, App> {
     std::fs::write(dir.join("SuperZip").join("settings.json"), settings_json).unwrap();
     // SAFETY: single test thread touches the environment (one #[test]).
-    unsafe { std::env::set_var("APPDATA", dir) };
+    unsafe {
+        std::env::set_var("APPDATA", dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir);
+    }
     Harness::builder()
         .with_size(Vec2::new(1280.0, 820.0))
         // Real-time frames, so double-clicks fall inside egui's 0.3 s window.

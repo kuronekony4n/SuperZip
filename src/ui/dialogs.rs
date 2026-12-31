@@ -231,6 +231,7 @@ impl App {
         let mut start = false;
         let mut browse_dir = false;
         let mut add_files = false;
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut open_sfx = false;
         let subtitle = trf!(
             "{} file(s) · {}",
@@ -421,6 +422,8 @@ impl App {
                             super::check(ui, &mut d.each_name, tr!("One archive per file / folder"));
                         },
                     );
+                    // The self-extractor is a Windows program.
+                    #[cfg(windows)]
                     ui.horizontal(|ui| {
                         let can_sfx = matches!(d.format, Format::Zip | Format::ZipX);
                         ui.add_enabled(

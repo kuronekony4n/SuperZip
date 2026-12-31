@@ -503,9 +503,15 @@ impl Settings {
         if let Some(portable) = portable_dir() {
             return portable;
         }
-        let base = std::env::var_os("APPDATA")
+        #[cfg(windows)]
+        let base = std::env::var_os("APPDATA").map(PathBuf::from);
+        // XDG: a relative XDG_CONFIG_HOME is to be ignored.
+        #[cfg(not(windows))]
+        let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+        let base = base.unwrap_or_else(|| PathBuf::from("."));
         base.join("SuperZip")
     }
 

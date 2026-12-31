@@ -36,7 +36,10 @@ fn harness(dir: &Path) -> Ui {
     });
     std::fs::write(dir.join("SuperZip").join("settings.json"), settings.to_string()).unwrap();
     // SAFETY: a single test thread touches the environment (one #[test]).
-    unsafe { std::env::set_var("APPDATA", dir) };
+    unsafe {
+        std::env::set_var("APPDATA", dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir);
+    }
     Harness::builder().with_size(Vec2::new(1280.0, 820.0)).build_eframe(|cc| App::new(cc))
 }
 

@@ -520,6 +520,17 @@ pub fn system_locale() -> Option<String> {
             return Some(String::from_utf16_lossy(&buf[..(n - 1) as usize]));
         }
     }
+    #[cfg(not(windows))]
+    {
+        // "de_DE.UTF-8@euro" -> "de-DE"; the first variable that is set wins.
+        let value = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))?;
+        let tag = value.split(['.', '@']).next().unwrap_or("").replace('_', "-");
+        if !matches!(tag.as_str(), "" | "C" | "POSIX") {
+            return Some(tag);
+        }
+    }
     None
 }
 

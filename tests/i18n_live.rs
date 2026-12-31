@@ -34,7 +34,10 @@ fn language_switches_without_restart() {
     )
     .unwrap();
     // SAFETY: the only test in this binary, so nothing else reads the environment.
-    unsafe { std::env::set_var("APPDATA", &dir) };
+    unsafe {
+        std::env::set_var("APPDATA", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+    }
     let mut h = Harness::builder()
         .with_size(Vec2::new(1280.0, 820.0))
         .build_eframe(|cc| App::new(cc));

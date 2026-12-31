@@ -279,6 +279,47 @@ pub fn bold_font(size: f32) -> FontId {
 /// Downward shift for Yu Gothic, as a fraction of the font size.
 const JA_Y_OFFSET: f32 = 0.25;
 
+/// Script fallbacks from the usual Debian, Fedora and Arch font folders, as
+/// (name, face in the collection, candidate files).
+#[cfg(not(windows))]
+fn linux_fonts(locale: &str) -> Vec<(&'static str, u32, &'static [&'static str])> {
+    const CJK: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    ];
+    // Faces in the Noto CJK collection: JP, KR, SC, TC. All share the same
+    // glyph coverage and differ in shapes, so only the language's is loaded.
+    let face = if locale.starts_with("ja") {
+        0
+    } else if locale.starts_with("ko") {
+        1
+    } else if locale.starts_with("zh-tw") || locale.starts_with("zh-hk") || locale.contains("hant") {
+        3
+    } else {
+        2
+    };
+    vec![
+        ("dejavu", 0, &[
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        ]),
+        ("cjk", face, CJK),
+        ("thai", 0, &[
+            "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
+        ]),
+        ("indic", 0, &[
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
+        ]),
+    ]
+}
+
 /// Load fonts: the system icon font (always, for interface icons), Segoe UI
 /// when enabled, and fallbacks for other scripts, ordered for the current
 /// interface language. Call again after changing the language.
@@ -339,6 +380,17 @@ pub fn install_fonts(ctx: &egui::Context, settings: &Settings) {
             if name != "segoe-b" {
                 extra.push(name);
             }
+        }
+    }
+
+    #[cfg(not(windows))]
+    for (name, face, files) in linux_fonts(&locale) {
+        let found = files.iter().find_map(|f| std::fs::read(f).ok());
+        if let Some(bytes) = found {
+            let mut data = egui::FontData::from_owned(bytes);
+            data.index = face;
+            fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(data));
+            extra.push(name);
         }
     }
 

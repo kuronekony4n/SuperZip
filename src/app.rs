@@ -634,7 +634,8 @@ impl App {
         } else {
             for a in &args {
                 let cleaned = a.trim_matches('"').trim_matches('\'');
-                if cleaned.is_empty() || cleaned.starts_with('-') || cleaned.starts_with('/') {
+                // "/x" is a switch on Windows only; elsewhere it starts a path.
+                if cleaned.is_empty() || cleaned.starts_with('-') || (cfg!(windows) && cleaned.starts_with('/')) {
                     continue;
                 }
                 let p = PathBuf::from(cleaned);
@@ -2260,10 +2261,16 @@ impl App {
             return;
         }
         let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let runs = matches!(ext.as_str(), "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs" | "scr");
+        let runs = matches!(ext.as_str(), "exe" | "bat" | "cmd" | "com" | "msi" | "ps1" | "vbs" | "scr" | "sh" | "run" | "desktop" | "appimage" | "jar");
         if runs && self.settings.ask_before_open_executable {
             self.toast(tr!("This is an executable file and was extracted, not run"), false);
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(format!("/select,{}", out.display())).spawn();
+            // No common "select this file" call: show its folder.
+            #[cfg(not(windows))]
+            if let Some(dir) = out.parent() {
+                let _ = open_in_explorer(dir);
+            }
         } else if let Err(e) = open_in_explorer(&out) {
             self.toast(&trf!("Cannot open the file: {}", e), true);
         }
